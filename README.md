@@ -91,18 +91,6 @@ SalesManagement.UI/
 | Dynamic KPI cards | ✅ Implemented |
 | Weekly Sales chart | ✅ Implemented |
 
-## 🗺 Roadmap
-
-| # | Task | Status |
-|---|------|--------|
-| 1 | Verify the five KPI values against database records | ⏳ Pending |
-| 2 | Verify the Weekly Sales chart against sales records | ⏳ Pending |
-| 3 | Implement Low Stock Alert | ⏳ Pending |
-| 4 | Implement Inventory Health Summary | ⏳ Pending |
-| 5 | Review the full application for UI and API issues | ⏳ Pending |
-| 6 | Final end-to-end testing in the browser | ⏳ Pending |
-| 7 | Prepare for production (including Tailwind build) | ⏳ Pending |
-
 ## 📌 Development Guidelines
 
 - **Preserve** the current Liquid Glass frontend design and **do not reuse** the old one.
