@@ -19,7 +19,7 @@
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
-> **Last updated:** 16 December 2026  
+> **Last updated:** 18 December 2026  
 > **Status:** Core frontend API integration is complete. Dashboard verification and extra inventory features are pending.
 >
 > Sections marked **Illustrative** or **Proposed** are examples and suggestions. Confirm real names and code against the source.
@@ -33,7 +33,6 @@ The goal of this phase was to connect the existing **Liquid Glass frontend** to 
 | Frontend | HTML, CSS, JavaScript, Tailwind CSS (Liquid Glass design) |
 | Backend | ASP.NET Core Web API (.NET 10) |
 | Database | SQL Server |
-| Charts | Chart.js |
 
 **Integrated modules:** Products · Customers · Sales · Invoice Details · Dashboard
 

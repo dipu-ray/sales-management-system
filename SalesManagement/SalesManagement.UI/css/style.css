@@ -141,15 +141,15 @@ body {
     transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease;
 }
 
-    .liquid-btn-primary:hover {
-        transform: translateY(-1px);
-        filter: brightness(1.08);
-        box-shadow: 0 14px 30px -8px var(--accent-glow), inset 0 1px 1px rgba(255, 255, 255, 0.55);
-    }
+.liquid-btn-primary:hover {
+    transform: translateY(-1px);
+    filter: brightness(1.08);
+    box-shadow: 0 14px 30px -8px var(--accent-glow), inset 0 1px 1px rgba(255, 255, 255, 0.55);
+}
 
-    .liquid-btn-primary:active {
-        transform: translateY(0);
-    }
+.liquid-btn-primary:active {
+    transform: translateY(0);
+}
 
 .liquid-input {
     background: rgba(255, 255, 255, 0.05);
@@ -159,12 +159,12 @@ body {
     transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
 }
 
-    .liquid-input:focus {
-        outline: none;
-        background: rgba(255, 255, 255, 0.09);
-        border-color: var(--accent);
-        box-shadow: 0 0 0 3px var(--accent-glow);
-    }
+.liquid-input:focus {
+    outline: none;
+    background: rgba(255, 255, 255, 0.09);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-glow);
+}
 
 .tabular-nums {
     font-variant-numeric: tabular-nums;
@@ -187,4 +187,29 @@ body {
 
 ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.28);
+}
+
+/* SALES PAGINATION DROPDOWN FIX */
+#salesPageSize {
+    background-color: rgba(255, 255, 255, 0.05);
+    color: #e2e8f0;
+    border: 1px solid rgba(255, 255, 255, 0.15);
+    color-scheme: dark;
+}
+
+[data-theme="aurora"] {
+    --dropdown-option-bg: #172554;
+}
+
+[data-theme="emerald"] {
+    --dropdown-option-bg: #064e3b;
+}
+
+[data-theme="rose"] {
+    --dropdown-option-bg: #4c1d35;
+}
+
+#salesPageSize option {
+    background-color: var(--dropdown-option-bg, #172033);
+    color: #e2e8f0;
 }

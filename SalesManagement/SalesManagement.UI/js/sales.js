@@ -15,6 +15,14 @@ const salesTableBody = document.getElementById("salesTableBody");
 const salesEmptyState = document.getElementById("salesEmptyState");
 const salesSearchInput = document.getElementById("salesSearchInput");
 
+// Pagination Elements
+const salesPagination = document.getElementById("salesPagination");
+const salesPaginationInfo = document.getElementById("salesPaginationInfo");
+const salesPageSize = document.getElementById("salesPageSize");
+const salesPrevBtn = document.getElementById("salesPrevBtn");
+const salesNextBtn = document.getElementById("salesNextBtn");
+const salesPageButtons = document.getElementById("salesPageButtons");
+
 const saleModal = document.getElementById("saleModal");
 const saleForm = document.getElementById("saleForm");
 
@@ -67,6 +75,11 @@ let customersData = [];
 let productsData = [];
 
 let currentSaleDetails = null;
+
+// Pagination State
+let filteredSalesData = [];
+let currentSalesPage = 1;
+let salesPageSizeValue = 10;
 
 /* ======================================
    HELPER FUNCTIONS
@@ -142,6 +155,8 @@ document.addEventListener("DOMContentLoaded", () => {
     loadCustomers();
     loadProducts();
 
+    initializeSalesPagination();
+
     if (window.lucide) {
         lucide.createIcons();
     }
@@ -162,7 +177,8 @@ async function loadSales() {
 
         salesData = await response.json();
 
-        renderSales(salesData);
+        // Apply current search and refresh pagination
+        applySalesSearch();
 
     } catch (error) {
         console.error("Sales Loading Error:", error);
@@ -232,6 +248,51 @@ async function loadProducts() {
 }
 
 /* ======================================
+   INITIALIZE SALES PAGINATION
+====================================== */
+
+function initializeSalesPagination() {
+
+    if (salesPageSize) {
+
+        salesPageSizeValue = Number(salesPageSize.value) || 10;
+
+        salesPageSize.addEventListener("change", () => {
+
+            salesPageSizeValue = Number(salesPageSize.value) || 10;
+
+            currentSalesPage = 1;
+
+            renderSales(filteredSalesData);
+        });
+    }
+
+    salesPrevBtn?.addEventListener("click", () => {
+
+        if (currentSalesPage > 1) {
+
+            currentSalesPage--;
+
+            renderSales(filteredSalesData);
+        }
+    });
+
+    salesNextBtn?.addEventListener("click", () => {
+
+        const totalPages = Math.ceil(
+            filteredSalesData.length / salesPageSizeValue
+        );
+
+        if (currentSalesPage < totalPages) {
+
+            currentSalesPage++;
+
+            renderSales(filteredSalesData);
+        }
+    });
+}
+
+/* ======================================
    RENDER SALES TABLE
 ====================================== */
 
@@ -239,17 +300,65 @@ function renderSales(sales) {
 
     if (!salesTableBody || !salesEmptyState) return;
 
+    // Keep filtered data available for pagination
+    filteredSalesData = Array.isArray(sales) ? sales : [];
+
     salesTableBody.innerHTML = "";
 
-    if (!sales || sales.length === 0) {
+    const totalRecords = filteredSalesData.length;
+
+    // No records found
+    if (totalRecords === 0) {
 
         salesEmptyState.classList.remove("hidden");
+
+        if (salesPagination) {
+            salesPagination.classList.add("hidden");
+        }
+
+        if (salesPaginationInfo) {
+            salesPaginationInfo.textContent = "Showing 0 to 0 of 0 records";
+        }
+
+        if (salesPageButtons) {
+            salesPageButtons.innerHTML = "";
+        }
+
         return;
     }
 
     salesEmptyState.classList.add("hidden");
 
-    sales.forEach(sale => {
+    // Calculate total pages
+    const totalPages = Math.ceil(
+        totalRecords / salesPageSizeValue
+    );
+
+    // Keep current page within valid range
+    if (currentSalesPage > totalPages) {
+        currentSalesPage = totalPages;
+    }
+
+    if (currentSalesPage < 1) {
+        currentSalesPage = 1;
+    }
+
+    // Calculate records for current page
+    const startIndex =
+        (currentSalesPage - 1) * salesPageSizeValue;
+
+    const endIndex = Math.min(
+        startIndex + salesPageSizeValue,
+        totalRecords
+    );
+
+    const currentPageSales = filteredSalesData.slice(
+        startIndex,
+        endIndex
+    );
+
+    // Render current page records
+    currentPageSales.forEach(sale => {
 
         const row = document.createElement("tr");
 
@@ -257,7 +366,7 @@ function renderSales(sales) {
 
         row.innerHTML = `
             <td class="py-3.5 px-4 sm:px-5 text-slate-400">
-                ${sale.id}
+                ${escapeSaleHTML(sale.id)}
             </td>
 
             <td class="py-3.5 px-4 font-medium text-white whitespace-nowrap">
@@ -289,7 +398,7 @@ function renderSales(sales) {
                 <button
                     type="button"
                     class="view-sale-btn inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-500/10 hover:bg-sky-500/20 border border-sky-400/20 text-sky-300 text-xs font-medium transition"
-                    data-sale-id="${sale.id}"
+                    data-sale-id="${escapeSaleHTML(sale.id)}"
                 >
                     <i data-lucide="eye" class="w-3.5 h-3.5"></i>
                     View
@@ -301,9 +410,193 @@ function renderSales(sales) {
         salesTableBody.appendChild(row);
     });
 
+    // Update pagination controls
+    renderSalesPagination(totalRecords, totalPages, startIndex, endIndex);
+
     if (window.lucide) {
         lucide.createIcons();
     }
+}
+
+/* ======================================
+   RENDER SALES PAGINATION
+====================================== */
+
+function renderSalesPagination(
+    totalRecords,
+    totalPages,
+    startIndex,
+    endIndex
+) {
+
+    if (!salesPagination) return;
+
+    salesPagination.classList.remove("hidden");
+
+    // Pagination information
+    if (salesPaginationInfo) {
+
+        salesPaginationInfo.textContent =
+            `Showing ${startIndex + 1} to ${endIndex} of ${totalRecords} records`;
+    }
+
+    // Previous button state
+    if (salesPrevBtn) {
+        salesPrevBtn.disabled = currentSalesPage === 1;
+    }
+
+    // Next button state
+    if (salesNextBtn) {
+        salesNextBtn.disabled = currentSalesPage === totalPages;
+    }
+
+    // Generate page buttons
+    if (salesPageButtons) {
+
+        salesPageButtons.innerHTML = "";
+
+        const pages = getSalesPageNumbers(
+            currentSalesPage,
+            totalPages
+        );
+
+        pages.forEach(page => {
+
+            // Ellipsis
+            if (page === "...") {
+
+                const dots = document.createElement("span");
+
+                dots.className =
+                    "px-2 py-2 text-xs text-slate-400";
+
+                dots.textContent = "...";
+
+                salesPageButtons.appendChild(dots);
+
+                return;
+            }
+
+            // Page button
+            const button = document.createElement("button");
+
+            button.type = "button";
+
+            button.textContent = page;
+
+            button.className =
+                "min-w-9 h-9 px-3 rounded-lg border text-xs font-medium transition";
+
+            if (page === currentSalesPage) {
+
+                button.classList.add(
+                    "liquid-pill-active",
+                    "text-white",
+                    "border-transparent"
+                );
+
+            } else {
+
+                button.classList.add(
+                    "bg-white/5",
+                    "hover:bg-white/10",
+                    "border-white/10",
+                    "text-slate-300"
+                );
+            }
+
+            button.addEventListener("click", () => {
+
+                currentSalesPage = page;
+
+                renderSales(filteredSalesData);
+            });
+
+            salesPageButtons.appendChild(button);
+        });
+    }
+}
+
+/* ======================================
+   GENERATE PAGE NUMBERS
+====================================== */
+
+function getSalesPageNumbers(currentPage, totalPages) {
+
+    const pages = [];
+
+    // Show all pages when total pages are small
+    if (totalPages <= 5) {
+
+        for (let i = 1; i <= totalPages; i++) {
+            pages.push(i);
+        }
+
+        return pages;
+    }
+
+    // Always show first page
+    pages.push(1);
+
+    // Left ellipsis
+    if (currentPage > 3) {
+        pages.push("...");
+    }
+
+    // Middle pages
+    const startPage = Math.max(2, currentPage - 1);
+
+    const endPage = Math.min(
+        totalPages - 1,
+        currentPage + 1
+    );
+
+    for (let i = startPage; i <= endPage; i++) {
+
+        if (!pages.includes(i)) {
+            pages.push(i);
+        }
+    }
+
+    // Right ellipsis
+    if (currentPage < totalPages - 2) {
+        pages.push("...");
+    }
+
+    // Always show last page
+    pages.push(totalPages);
+
+    return pages;
+}
+
+/* ======================================
+   APPLY SALES SEARCH
+====================================== */
+
+function applySalesSearch() {
+
+    const searchTerm = (
+        salesSearchInput?.value || ""
+    ).toLowerCase().trim();
+
+    const filteredSales = salesData.filter(sale => {
+
+        const invoiceNumber = String(
+            sale.invoiceNumber || ""
+        ).toLowerCase();
+
+        const customerName = String(
+            sale.customerName || ""
+        ).toLowerCase();
+
+        return invoiceNumber.includes(searchTerm) ||
+            customerName.includes(searchTerm);
+    });
+
+    // Reset page after applying search
+    currentSalesPage = 1;
+
+    renderSales(filteredSales);
 }
 
 /* ======================================
@@ -312,25 +605,9 @@ function renderSales(sales) {
 
 if (salesSearchInput) {
 
-    salesSearchInput.addEventListener("input", function () {
+    salesSearchInput.addEventListener("input", () => {
 
-        const searchTerm = this.value.toLowerCase().trim();
-
-        const filteredSales = salesData.filter(sale => {
-
-            const invoiceNumber = String(
-                sale.invoiceNumber || ""
-            ).toLowerCase();
-
-            const customerName = String(
-                sale.customerName || ""
-            ).toLowerCase();
-
-            return invoiceNumber.includes(searchTerm) ||
-                customerName.includes(searchTerm);
-        });
-
-        renderSales(filteredSales);
+        applySalesSearch();
     });
 }
 
