@@ -78,34 +78,6 @@ SalesManagement.UI/
     └── sales.js        # Sales + Invoice API integration
 ```
 
-## 🔍 Console Verification
-
-While testing the dashboard, this message appeared, confirming the API calls completed:
-
-```text
-dashboard.js:301 Dashboard data loaded successfully.
-```
-
-This Tailwind warning also appeared:
-
-```text
-cdn.tailwindcss.com should not be used in production.
-```
-
-| Question | Answer |
-|----------|--------|
-| What is it? | A production deployment warning |
-| Is it an API error? | **No.** JavaScript and API integration are unaffected |
-| What to do for production? | Build CSS with **Tailwind CLI** or **PostCSS** instead of the CDN script |
-
-**Production setup (outline; follow the official Tailwind guide for your version)**
-
-1. Install Tailwind CSS and its CLI with npm.
-2. Create an input CSS file that imports Tailwind.
-3. Build it into one static file (for example `css/tailwind.css`).
-4. Replace the CDN `<script>` in each HTML page with a link to the built file.
-5. Rebuild whenever classes change.
-
 ## ✅ Progress Summary
 
 | Module / Feature | Status |
@@ -130,71 +102,6 @@ cdn.tailwindcss.com should not be used in production.
 | 5 | Review the full application for UI and API issues | ⏳ Pending |
 | 6 | Final end-to-end testing in the browser | ⏳ Pending |
 | 7 | Prepare for production (including Tailwind build) | ⏳ Pending |
-
-### Tasks 1 and 2: Verification plan (Proposed)
-
-Table and column names are **examples**. Adjust them to your real schema.
-
-| KPI | SQL check | Dashboard | Database | Match? |
-|-----|-----------|-----------|----------|--------|
-| Monthly Revenue | See query below | [ ] | [ ] | [ ] |
-| Orders Completed | `SELECT COUNT(*) FROM Sales;` | [ ] | [ ] | [ ] |
-| Registered Customers | `SELECT COUNT(*) FROM Customers;` | [ ] | [ ] | [ ] |
-| Total Products | `SELECT COUNT(*) FROM Products;` | [ ] | [ ] | [ ] |
-| Total Stock Units | `SELECT SUM(CurrentStock) FROM Products;` | [ ] | [ ] | [ ] |
-
-<details>
-<summary><b>SQL queries for verification</b></summary>
-
-```sql
--- Monthly Revenue: current month's net amount
-SELECT SUM(NetAmount) AS MonthlyRevenue
-FROM Sales
-WHERE SaleDate >= DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1)
-  AND SaleDate <  DATEADD(MONTH, 1, DATEFROMPARTS(YEAR(GETDATE()), MONTH(GETDATE()), 1));
-
--- Weekly Sales: daily net amount, last 7 days (days without sales are not returned)
-SELECT CAST(SaleDate AS DATE) AS SaleDay, SUM(NetAmount) AS DailySales
-FROM Sales
-WHERE SaleDate >= DATEADD(DAY, -6, CAST(GETDATE() AS DATE))
-GROUP BY CAST(SaleDate AS DATE)
-ORDER BY SaleDay;
-```
-
-</details>
-
-**How to verify**
-
-1. Note the dashboard values.
-2. Run the SQL queries and compare.
-3. Add a **new sale** and check that Monthly Revenue, Orders Completed, Total Stock Units, and the chart update correctly.
-4. **Delete** that sale and check the values go back (stock restored).
-5. Test an **empty database** and a sale on the **first or last day of the month**.
-
-### Tasks 3 and 4: Low Stock Alert and Inventory Health (Proposed)
-
-| Feature | Proposed definition |
-|---------|---------------------|
-| **Out of stock** | Stock is `0` |
-| **Low stock** | Stock above 0 and at or below a threshold (for example 10, ideally configurable) |
-| **In stock** | Stock above the threshold |
-| **Low Stock Alert** | Card or list of low and out-of-stock products with current stock |
-| **Inventory Health Summary** | Product count per group, and optionally total stock value (stock × purchase price) |
-
-> Use the **same thresholds** as the Products page stock filter so both pages agree.
-
-<details>
-<summary><b>Inventory health query (Proposed, threshold = 10)</b></summary>
-
-```sql
-SELECT
-    SUM(CASE WHEN CurrentStock = 0              THEN 1 ELSE 0 END) AS OutOfStock,
-    SUM(CASE WHEN CurrentStock BETWEEN 1 AND 10 THEN 1 ELSE 0 END) AS LowStock,
-    SUM(CASE WHEN CurrentStock > 10             THEN 1 ELSE 0 END) AS InStock
-FROM Products;
-```
-
-</details>
 
 ## 📌 Development Guidelines
 
