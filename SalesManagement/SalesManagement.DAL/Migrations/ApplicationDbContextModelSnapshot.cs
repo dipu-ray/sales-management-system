@@ -125,6 +125,46 @@ namespace SalesManagement.DAL.Migrations
                     b.ToTable("CustomerCreditTransactions");
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.InventoryTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("NewStock")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("PreviousStock")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("QuantityChange")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Remarks")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("TransactionDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TransactionType")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.ToTable("InventoryTransactions");
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.Product", b =>
                 {
                     b.Property<int>("Id")
@@ -615,6 +655,17 @@ namespace SalesManagement.DAL.Migrations
                     b.HasOne("SalesManagement.Model.Entities.SaleReturn", null)
                         .WithMany()
                         .HasForeignKey("SaleReturnId");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.InventoryTransaction", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Product");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.Product", b =>

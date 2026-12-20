@@ -33,9 +33,11 @@ namespace SalesManagement.DAL.Data
         public DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; set; }
         public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
 
-        // New DbSets
         public DbSet<Category> Categories { get; set; }
         public DbSet<Unit> Units { get; set; }
+
+        // Inventory
+        public DbSet<InventoryTransaction> InventoryTransactions { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -75,13 +77,11 @@ namespace SalesManagement.DAL.Data
                 entity.Property(p => p.StockQuantity)
                     .HasPrecision(18, 2);
 
-                // Product -> Category
                 entity.HasOne(p => p.Category)
                     .WithMany(c => c.Products)
                     .HasForeignKey(p => p.CategoryId)
                     .OnDelete(DeleteBehavior.Restrict);
 
-                // Product -> Unit
                 entity.HasOne(p => p.Unit)
                     .WithMany(u => u.Products)
                     .HasForeignKey(p => p.UnitId)
@@ -101,7 +101,6 @@ namespace SalesManagement.DAL.Data
                 entity.Property(c => c.Description)
                     .IsRequired(false);
 
-                // Seed Data
                 entity.HasData(
                     new Category
                     {
@@ -126,7 +125,6 @@ namespace SalesManagement.DAL.Data
                 entity.Property(u => u.ShortName)
                     .IsRequired();
 
-                // Seed Data
                 entity.HasData(
                     new Unit
                     {
@@ -136,6 +134,36 @@ namespace SalesManagement.DAL.Data
                         IsActive = true
                     }
                 );
+            });
+
+
+            // =====================================
+            // Inventory Transaction Configuration
+            // =====================================
+
+            modelBuilder.Entity<InventoryTransaction>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.QuantityChange)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.PreviousStock)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.NewStock)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.Remarks)
+                    .HasMaxLength(500);
+
+                entity.Property(x => x.TransactionDate)
+                    .IsRequired();
+
+                entity.HasOne(x => x.Product)
+                    .WithMany()
+                    .HasForeignKey(x => x.ProductId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
 
 
