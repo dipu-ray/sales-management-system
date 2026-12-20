@@ -22,6 +22,38 @@ namespace SalesManagement.DAL.Migrations
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.Category", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Description")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Categories");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Description = "Electronic devices and accessories",
+                            IsActive = true,
+                            Name = "Electronics"
+                        });
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.Customer", b =>
                 {
                     b.Property<int>("Id")
@@ -130,7 +162,14 @@ namespace SalesManagement.DAL.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
 
+                    b.Property<int>("UnitId")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
+
+                    b.HasIndex("CategoryId");
+
+                    b.HasIndex("UnitId");
 
                     b.ToTable("Products");
                 });
@@ -533,6 +572,39 @@ namespace SalesManagement.DAL.Migrations
                     b.ToTable("SupplierCreditTransactions");
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.Unit", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("ShortName")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("Units");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            IsActive = true,
+                            Name = "Piece",
+                            ShortName = "pcs"
+                        });
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.CustomerCreditTransaction", b =>
                 {
                     b.HasOne("SalesManagement.Model.Entities.Customer", null)
@@ -543,6 +615,25 @@ namespace SalesManagement.DAL.Migrations
                     b.HasOne("SalesManagement.Model.Entities.SaleReturn", null)
                         .WithMany()
                         .HasForeignKey("SaleReturnId");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Product", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.Category", "Category")
+                        .WithMany("Products")
+                        .HasForeignKey("CategoryId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalesManagement.Model.Entities.Unit", "Unit")
+                        .WithMany("Products")
+                        .HasForeignKey("UnitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Unit");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.Purchase", b =>
@@ -642,6 +733,16 @@ namespace SalesManagement.DAL.Migrations
                         .WithMany()
                         .HasForeignKey("SupplierId")
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Category", b =>
+                {
+                    b.Navigation("Products");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Unit", b =>
+                {
+                    b.Navigation("Products");
                 });
 #pragma warning restore 612, 618
         }

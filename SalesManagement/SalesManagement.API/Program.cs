@@ -1,3 +1,4 @@
+
 using Microsoft.EntityFrameworkCore;
 using SalesManagement.DAL.Data;
 using SalesManagement.DAL.Repositories;
@@ -32,10 +33,19 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 );
 
 // Repository Dependency Injection
+
+// Generic Repository
+builder.Services.AddScoped(
+    typeof(IGenericRepository<>),
+    typeof(GenericRepository<>));
+
+// Specific Repositories
 builder.Services.AddScoped<IProductRepository, ProductRepository>();
 builder.Services.AddScoped<ICustomerRepository, CustomerRepository>();
 builder.Services.AddScoped<ISaleRepository, SaleRepository>();
 builder.Services.AddScoped<ISaleDetailsRepository, SaleDetailsRepository>();
+
+// Unit of Work
 builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 
 // Business Logic Dependency Injection
@@ -43,6 +53,8 @@ builder.Services.AddScoped<IProductService, ProductService>();
 builder.Services.AddScoped<ICustomerService, CustomerService>();
 builder.Services.AddScoped<ISaleService, SaleService>();
 builder.Services.AddScoped<ISaleDetailsService, SaleDetailsService>();
+builder.Services.AddScoped<ICategoryService, CategoryService>();
+builder.Services.AddScoped<IUnitService, UnitService>();
 
 var app = builder.Build();
 

@@ -13,7 +13,7 @@ namespace SalesManagement.DAL.Data
         }
 
         // =====================================
-        // DbSets - Existing Database Tables
+        // DbSets
         // =====================================
 
         public DbSet<Product> Products { get; set; }
@@ -33,18 +33,14 @@ namespace SalesManagement.DAL.Data
         public DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; set; }
         public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
 
+        // New DbSets
+        public DbSet<Category> Categories { get; set; }
+        public DbSet<Unit> Units { get; set; }
+
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
-
-            // =====================================
-            // Ignore Entities Not Yet In Database
-            // =====================================
-
-            modelBuilder.Ignore<Category>();
-            modelBuilder.Ignore<Unit>();
-
 
             // =====================================
             // Customer Configuration
@@ -68,17 +64,79 @@ namespace SalesManagement.DAL.Data
             // Product Configuration
             // =====================================
 
-            modelBuilder.Entity<Product>()
-                .Property(p => p.PurchasePrice)
-                .HasPrecision(18, 2);
+            modelBuilder.Entity<Product>(entity =>
+            {
+                entity.Property(p => p.PurchasePrice)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Product>()
-                .Property(p => p.SellingPrice)
-                .HasPrecision(18, 2);
+                entity.Property(p => p.SellingPrice)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Product>()
-                .Property(p => p.StockQuantity)
-                .HasPrecision(18, 2);
+                entity.Property(p => p.StockQuantity)
+                    .HasPrecision(18, 2);
+
+                // Product -> Category
+                entity.HasOne(p => p.Category)
+                    .WithMany(c => c.Products)
+                    .HasForeignKey(p => p.CategoryId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                // Product -> Unit
+                entity.HasOne(p => p.Unit)
+                    .WithMany(u => u.Products)
+                    .HasForeignKey(p => p.UnitId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
+            // Category Configuration
+            // =====================================
+
+            modelBuilder.Entity<Category>(entity =>
+            {
+                entity.Property(c => c.Name)
+                    .IsRequired();
+
+                entity.Property(c => c.Description)
+                    .IsRequired(false);
+
+                // Seed Data
+                entity.HasData(
+                    new Category
+                    {
+                        Id = 1,
+                        Name = "Electronics",
+                        Description = "Electronic devices and accessories",
+                        IsActive = true
+                    }
+                );
+            });
+
+
+            // =====================================
+            // Unit Configuration
+            // =====================================
+
+            modelBuilder.Entity<Unit>(entity =>
+            {
+                entity.Property(u => u.Name)
+                    .IsRequired();
+
+                entity.Property(u => u.ShortName)
+                    .IsRequired();
+
+                // Seed Data
+                entity.HasData(
+                    new Unit
+                    {
+                        Id = 1,
+                        Name = "Piece",
+                        ShortName = "pcs",
+                        IsActive = true
+                    }
+                );
+            });
 
 
             // =====================================
@@ -248,130 +306,99 @@ namespace SalesManagement.DAL.Data
 
 
             // =====================================
-            // Foreign Key Relationships
+            // Existing Foreign Key Relationships
             // =====================================
 
-            // Sales -> Customers (CASCADE)
             modelBuilder.Entity<Sale>()
                 .HasOne<Customer>()
                 .WithMany()
                 .HasForeignKey(s => s.CustomerId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-
-            // SaleDetails -> Sales (CASCADE)
             modelBuilder.Entity<SaleDetails>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sd => sd.SaleId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-
-            // SaleDetails -> Products (CASCADE)
             modelBuilder.Entity<SaleDetails>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(sd => sd.ProductId)
                 .OnDelete(DeleteBehavior.Cascade);
 
-
-            // Purchases -> Suppliers (NO ACTION)
             modelBuilder.Entity<Purchase>()
                 .HasOne<Supplier>()
                 .WithMany()
                 .HasForeignKey(p => p.SupplierId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // PurchaseDetails -> Purchases (NO ACTION)
             modelBuilder.Entity<PurchaseDetail>()
                 .HasOne<Purchase>()
                 .WithMany()
                 .HasForeignKey(pd => pd.PurchaseId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // PurchaseDetails -> Products (NO ACTION)
             modelBuilder.Entity<PurchaseDetail>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(pd => pd.ProductId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // PurchasePayments -> Purchases (NO ACTION)
             modelBuilder.Entity<PurchasePayment>()
                 .HasOne<Purchase>()
                 .WithMany()
                 .HasForeignKey(pp => pp.PurchaseId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SalePayments -> Sales (NO ACTION)
             modelBuilder.Entity<SalePayment>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sp => sp.SaleId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SaleReturns -> Sales (NO ACTION)
             modelBuilder.Entity<SaleReturn>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sr => sr.SaleId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SaleReturnDetails -> SaleReturns (NO ACTION)
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<SaleReturn>()
                 .WithMany()
                 .HasForeignKey(srd => srd.SaleReturnId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SaleReturnDetails -> SaleDetails (NO ACTION)
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<SaleDetails>()
                 .WithMany()
                 .HasForeignKey(srd => srd.SaleDetailId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SaleReturnDetails -> Products (NO ACTION)
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(srd => srd.ProductId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // CustomerCreditTransactions -> Customers (NO ACTION)
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .HasOne<Customer>()
                 .WithMany()
                 .HasForeignKey(cct => cct.CustomerId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // CustomerCreditTransactions -> SaleReturns (NO ACTION)
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .HasOne<SaleReturn>()
                 .WithMany()
                 .HasForeignKey(cct => cct.SaleReturnId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SupplierCreditTransactions -> Suppliers (NO ACTION)
             modelBuilder.Entity<SupplierCreditTransaction>()
                 .HasOne<Supplier>()
                 .WithMany()
                 .HasForeignKey(sct => sct.SupplierId)
                 .OnDelete(DeleteBehavior.ClientSetNull);
 
-
-            // SupplierCreditTransactions -> Purchases (NO ACTION)
             modelBuilder.Entity<SupplierCreditTransaction>()
                 .HasOne<Purchase>()
                 .WithMany()
@@ -383,35 +410,25 @@ namespace SalesManagement.DAL.Data
             // Database Default Values
             // =====================================
 
-            // Sale PaidAmount Default Value
             modelBuilder.Entity<Sale>()
                 .Property(s => s.PaidAmount)
                 .HasDefaultValue(0m);
 
-
-            // Sale Status Default Value
             modelBuilder.Entity<Sale>()
                 .Property(s => s.Status)
                 .HasDefaultValue(1);
 
-
-            // Purchase Status Default Value
             modelBuilder.Entity<Purchase>()
                 .Property(p => p.Status)
                 .HasDefaultValue(1);
 
-
-            // Customer Credit Transaction Default
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .Property(cct => cct.TransactionType)
                 .HasDefaultValue(1);
 
-
-            // Supplier Credit Transaction Default
             modelBuilder.Entity<SupplierCreditTransaction>()
                 .Property(sct => sct.TransactionType)
                 .HasDefaultValue(1);
         }
     }
 }
-    

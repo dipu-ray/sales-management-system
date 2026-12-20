@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿
+using Microsoft.AspNetCore.Mvc;
 using SalesManagement.BLL.Services;
 using SalesManagement.Model.Entities;
 
@@ -15,58 +16,167 @@ namespace SalesManagement.API.Controllers
             _productService = productService;
         }
 
+        // GET: api/Products
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var products = await _productService.GetAllAsync();
+
             return Ok(products);
         }
 
+        // GET: api/Products/1
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
             var product = await _productService.GetByIdAsync(id);
 
             if (product == null)
-                return NotFound();
+            {
+                return NotFound(new
+                {
+                    message = "Product not found."
+                });
+            }
 
             return Ok(product);
         }
 
+        // POST: api/Products
         [HttpPost]
         public async Task<IActionResult> Create(Product product)
         {
-            await _productService.AddAsync(product);
-            return Ok(product);
+            if (string.IsNullOrWhiteSpace(product.Name))
+            {
+                return BadRequest(new
+                {
+                    message = "Product name is required."
+                });
+            }
+
+            if (string.IsNullOrWhiteSpace(product.ProductCode))
+            {
+                return BadRequest(new
+                {
+                    message = "Product code is required."
+                });
+            }
+
+            if (product.PurchasePrice < 0 ||
+                product.SellingPrice < 0 ||
+                product.StockQuantity < 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Price and stock cannot be negative."
+                });
+            }
+
+            try
+            {
+                await _productService.AddAsync(product);
+
+                return CreatedAtAction(
+                    nameof(GetById),
+                    new { id = product.Id },
+                    new
+                    {
+                        message = "Product created successfully.",
+                        id = product.Id
+                    });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
         }
 
+        // PUT: api/Products/1
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, Product product)
         {
             if (id != product.Id)
-                return BadRequest();
+            {
+                return BadRequest(new
+                {
+                    message = "Product ID mismatch."
+                });
+            }
 
-            var existingProduct = await _productService.GetByIdAsync(id);
+            if (string.IsNullOrWhiteSpace(product.Name))
+            {
+                return BadRequest(new
+                {
+                    message = "Product name is required."
+                });
+            }
 
-            if (existingProduct == null)
-                return NotFound();
+            if (string.IsNullOrWhiteSpace(product.ProductCode))
+            {
+                return BadRequest(new
+                {
+                    message = "Product code is required."
+                });
+            }
 
-            await _productService.UpdateAsync(product);
+            if (product.PurchasePrice < 0 ||
+                product.SellingPrice < 0 ||
+                product.StockQuantity < 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Price and stock cannot be negative."
+                });
+            }
 
-            return Ok(product);
+            try
+            {
+                await _productService.UpdateAsync(product);
+
+                return Ok(new
+                {
+                    message = "Product updated successfully."
+                });
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new
+                {
+                    message = ex.Message
+                });
+            }
         }
 
+        // DELETE: api/Products/1
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)
         {
-            var product = await _productService.GetByIdAsync(id);
+            try
+            {
+                await _productService.DeleteAsync(id);
 
-            if (product == null)
-                return NotFound();
-
-            await _productService.DeleteAsync(id);
-
-            return Ok("Product deleted successfully.");
+                return Ok(new
+                {
+                    message = "Product deleted successfully."
+                });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return NotFound(new
+                {
+                    message = ex.Message
+                });
+            }
         }
     }
 }

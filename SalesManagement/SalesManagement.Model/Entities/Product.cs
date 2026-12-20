@@ -9,8 +9,13 @@ namespace SalesManagement.Model.Entities
 
         public string ProductCode { get; set; } = string.Empty;
 
-        // Existing Database Column
         public int CategoryId { get; set; }
+
+        public Category? Category { get; set; }
+
+        public int UnitId { get; set; }
+
+        public Unit? Unit { get; set; }
 
         public decimal PurchasePrice { get; set; }
 
