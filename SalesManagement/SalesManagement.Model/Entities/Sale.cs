@@ -1,4 +1,5 @@
-﻿namespace SalesManagement.Model.Entities
+﻿
+namespace SalesManagement.Model.Entities
 {
     public class Sale
     {
@@ -17,5 +18,16 @@
         public decimal NetAmount { get; set; }
 
         public string? Notes { get; set; }
+
+        // Sale Cancellation
+        public string? CancellationReason { get; set; }
+
+        public DateTime? CancelledAt { get; set; }
+
+        // Sale Status
+        public int Status { get; set; } = 1;
+
+        // Payment
+        public decimal PaidAmount { get; set; }
     }
 }

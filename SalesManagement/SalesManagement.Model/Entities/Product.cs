@@ -9,10 +9,8 @@ namespace SalesManagement.Model.Entities
 
         public string ProductCode { get; set; } = string.Empty;
 
-        // Foreign Keys
+        // Existing Database Column
         public int CategoryId { get; set; }
-
-        public int UnitId { get; set; }
 
         public decimal PurchasePrice { get; set; }
 
@@ -23,10 +21,5 @@ namespace SalesManagement.Model.Entities
         public string? Description { get; set; }
 
         public bool IsActive { get; set; } = true;
-
-        // Navigation Properties
-        public Category Category { get; set; } = null!;
-
-        public Unit Unit { get; set; } = null!;
     }
 }
