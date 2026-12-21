@@ -1,8 +1,4 @@
-﻿using Microsoft.AspNetCore.Mvc;
-using SalesManagement.BLL.Services;
-using SalesManagement.Model.Entities;
-
-
+﻿
 using Microsoft.AspNetCore.Mvc;
 using SalesManagement.BLL.Services;
 using SalesManagement.Model.Entities;

@@ -1,4 +1,5 @@
-﻿using SalesManagement.DAL.Data;
+﻿
+using SalesManagement.DAL.Data;
 using SalesManagement.Model.Entities;
 
 namespace SalesManagement.DAL.Repositories
@@ -13,10 +14,12 @@ namespace SalesManagement.DAL.Repositories
         public ISaleRepository Sales { get; }
         public ISaleDetailsRepository SaleDetails { get; }
         public IInventoryRepository Inventory { get; }
+        public IPurchaseRepository Purchases { get; }
 
         // Generic Repositories
         public IGenericRepository<Category> Categories { get; }
         public IGenericRepository<Unit> Units { get; }
+        public IGenericRepository<Supplier> Suppliers { get; }
 
         public UnitOfWork(
             ApplicationDbContext context,
@@ -25,8 +28,10 @@ namespace SalesManagement.DAL.Repositories
             ISaleRepository sales,
             ISaleDetailsRepository saleDetails,
             IInventoryRepository inventory,
+            IPurchaseRepository purchases,
             IGenericRepository<Category> categories,
-            IGenericRepository<Unit> units)
+            IGenericRepository<Unit> units,
+            IGenericRepository<Supplier> suppliers)
         {
             _context = context;
 
@@ -35,9 +40,11 @@ namespace SalesManagement.DAL.Repositories
             Sales = sales;
             SaleDetails = saleDetails;
             Inventory = inventory;
+            Purchases = purchases;
 
             Categories = categories;
             Units = units;
+            Suppliers = suppliers;
         }
 
         public async Task SaveAsync()

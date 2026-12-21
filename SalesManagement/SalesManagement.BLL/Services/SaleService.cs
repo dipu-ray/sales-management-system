@@ -147,6 +147,33 @@ namespace SalesManagement.BLL.Services
             if (saleDetails == null || saleDetails.Count == 0)
                 throw new Exception("At least one product is required.");
 
+            // Validate Invoice Number
+            if (string.IsNullOrWhiteSpace(sale.InvoiceNumber))
+                throw new Exception("Invoice number is required.");
+
+            // Remove leading and trailing spaces
+            sale.InvoiceNumber = sale.InvoiceNumber.Trim();
+
+            // Check Duplicate Invoice Number
+            var invoiceExists = await _context.Sales
+                .AnyAsync(s => s.InvoiceNumber == sale.InvoiceNumber);
+
+            if (invoiceExists)
+                throw new Exception(
+                    $"Invoice number '{sale.InvoiceNumber}' already exists.");
+
+            // Validate Customer ID
+            if (sale.CustomerId <= 0)
+                throw new Exception("Please select a valid customer.");
+
+            // Check whether Customer exists in Database
+            var customer = await _unitOfWork.Customers
+                .GetByIdAsync(sale.CustomerId);
+
+            if (customer == null)
+                throw new Exception(
+                    $"Customer ID {sale.CustomerId} not found.");
+
             await using var transaction =
                 await _context.Database.BeginTransactionAsync();
 

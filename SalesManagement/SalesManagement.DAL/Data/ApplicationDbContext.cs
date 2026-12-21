@@ -26,6 +26,9 @@ namespace SalesManagement.DAL.Data
         public DbSet<PurchaseDetail> PurchaseDetails { get; set; }
         public DbSet<PurchasePayment> PurchasePayments { get; set; }
 
+        public DbSet<PurchaseReturn> PurchaseReturns { get; set; }
+        public DbSet<PurchaseReturnDetail> PurchaseReturnDetails { get; set; }
+
         public DbSet<SalePayment> SalePayments { get; set; }
         public DbSet<SaleReturn> SaleReturns { get; set; }
         public DbSet<SaleReturnDetail> SaleReturnDetails { get; set; }
@@ -33,16 +36,18 @@ namespace SalesManagement.DAL.Data
         public DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; set; }
         public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
 
+        public DbSet<SupplierLedgerAdjustment> SupplierLedgerAdjustments { get; set; }
+
         public DbSet<Category> Categories { get; set; }
         public DbSet<Unit> Units { get; set; }
 
-        // Inventory
         public DbSet<InventoryTransaction> InventoryTransactions { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);
+
 
             // =====================================
             // Customer Configuration
@@ -63,11 +68,46 @@ namespace SalesManagement.DAL.Data
 
 
             // =====================================
+            // Supplier Ledger Adjustment
+            // =====================================
+
+            modelBuilder.Entity<SupplierLedgerAdjustment>(entity =>
+            {
+                entity.HasKey(e => e.Id);
+
+                entity.Property(e => e.Amount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(e => e.ReferenceNumber)
+                    .HasMaxLength(100);
+
+                entity.Property(e => e.Description)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(e => e.TransactionDate)
+                    .IsRequired();
+
+                entity.HasOne<Supplier>()
+                    .WithMany()
+                    .HasForeignKey(e => e.SupplierId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
             // Product Configuration
             // =====================================
 
             modelBuilder.Entity<Product>(entity =>
             {
+                entity.Property(p => p.ProductCode)
+                    .HasMaxLength(50)
+                    .IsRequired();
+
+                entity.HasIndex(p => p.ProductCode)
+                    .IsUnique();
+
                 entity.Property(p => p.PurchasePrice)
                     .HasPrecision(18, 2);
 
@@ -171,25 +211,30 @@ namespace SalesManagement.DAL.Data
             // Sale Configuration
             // =====================================
 
-            modelBuilder.Entity<Sale>()
-                .Property(s => s.TotalAmount)
-                .HasPrecision(18, 2);
+            modelBuilder.Entity<Sale>(entity =>
+            {
+                entity.Property(s => s.InvoiceNumber)
+                    .HasMaxLength(50)
+                    .IsRequired();
 
-            modelBuilder.Entity<Sale>()
-                .Property(s => s.Discount)
-                .HasPrecision(18, 2);
+                entity.HasIndex(s => s.InvoiceNumber)
+                    .IsUnique();
 
-            modelBuilder.Entity<Sale>()
-                .Property(s => s.NetAmount)
-                .HasPrecision(18, 2);
+                entity.Property(s => s.TotalAmount)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Sale>()
-                .Property(s => s.PaidAmount)
-                .HasPrecision(18, 2);
+                entity.Property(s => s.Discount)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Sale>()
-                .Property(s => s.CancellationReason)
-                .HasMaxLength(500);
+                entity.Property(s => s.NetAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(s => s.PaidAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(s => s.CancellationReason)
+                    .HasMaxLength(500);
+            });
 
 
             // =====================================
@@ -213,25 +258,33 @@ namespace SalesManagement.DAL.Data
             // Purchase Configuration
             // =====================================
 
-            modelBuilder.Entity<Purchase>()
-                .Property(p => p.TotalAmount)
-                .HasPrecision(18, 2);
+            modelBuilder.Entity<Purchase>(entity =>
+            {
+                entity.Property(p => p.InvoiceNumber)
+                    .HasMaxLength(50)
+                    .IsRequired();
 
-            modelBuilder.Entity<Purchase>()
-                .Property(p => p.Discount)
-                .HasPrecision(18, 2);
+                entity.HasIndex(p => p.InvoiceNumber)
+                    .IsUnique();
 
-            modelBuilder.Entity<Purchase>()
-                .Property(p => p.NetAmount)
-                .HasPrecision(18, 2);
+                entity.Property(p => p.TotalAmount)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Purchase>()
-                .Property(p => p.PaidAmount)
-                .HasPrecision(18, 2);
+                entity.Property(p => p.Discount)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<Purchase>()
-                .Property(p => p.CancellationReason)
-                .HasMaxLength(500);
+                entity.Property(p => p.NetAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(p => p.PaidAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(p => p.AdvanceAdjustedAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(p => p.CancellationReason)
+                    .HasMaxLength(500);
+            });
 
 
             // =====================================
@@ -249,6 +302,45 @@ namespace SalesManagement.DAL.Data
             modelBuilder.Entity<PurchaseDetail>()
                 .Property(pd => pd.TotalPrice)
                 .HasPrecision(18, 2);
+
+
+            // =====================================
+            // PurchaseReturn Configuration
+            // =====================================
+
+            modelBuilder.Entity<PurchaseReturn>(entity =>
+            {
+                entity.HasKey(pr => pr.Id);
+
+                entity.Property(pr => pr.TotalReturnAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(pr => pr.ReturnReason)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(pr => pr.Notes)
+                    .HasMaxLength(500);
+            });
+
+
+            // =====================================
+            // PurchaseReturnDetail Configuration
+            // =====================================
+
+            modelBuilder.Entity<PurchaseReturnDetail>(entity =>
+            {
+                entity.HasKey(prd => prd.Id);
+
+                entity.Property(prd => prd.Quantity)
+                    .HasPrecision(18, 2);
+
+                entity.Property(prd => prd.UnitPrice)
+                    .HasPrecision(18, 2);
+
+                entity.Property(prd => prd.TotalPrice)
+                    .HasPrecision(18, 2);
+            });
 
 
             // =====================================
@@ -281,13 +373,18 @@ namespace SalesManagement.DAL.Data
             // SaleReturn Configuration
             // =====================================
 
-            modelBuilder.Entity<SaleReturn>()
-                .Property(sr => sr.TotalReturnAmount)
-                .HasPrecision(18, 2);
+            modelBuilder.Entity<SaleReturn>(entity =>
+            {
+                entity.Property(sr => sr.TotalReturnAmount)
+                    .HasPrecision(18, 2);
 
-            modelBuilder.Entity<SaleReturn>()
-                .Property(sr => sr.ReturnReason)
-                .HasMaxLength(500);
+                entity.Property(sr => sr.ReturnReason)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(sr => sr.Notes)
+                    .HasMaxLength(500);
+            });
 
 
             // =====================================
@@ -334,104 +431,154 @@ namespace SalesManagement.DAL.Data
 
 
             // =====================================
-            // Existing Foreign Key Relationships
+            // Foreign Key Relationships
             // =====================================
 
+            // Customer -> Sale
             modelBuilder.Entity<Sale>()
                 .HasOne<Customer>()
                 .WithMany()
                 .HasForeignKey(s => s.CustomerId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // Sale -> SaleDetails
             modelBuilder.Entity<SaleDetails>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sd => sd.SaleId)
                 .OnDelete(DeleteBehavior.Cascade);
 
+            // Product -> SaleDetails
             modelBuilder.Entity<SaleDetails>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(sd => sd.ProductId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
+
+            // Supplier -> Purchase
             modelBuilder.Entity<Purchase>()
                 .HasOne<Supplier>()
                 .WithMany()
                 .HasForeignKey(p => p.SupplierId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // Purchase -> PurchaseDetail
             modelBuilder.Entity<PurchaseDetail>()
                 .HasOne<Purchase>()
                 .WithMany()
                 .HasForeignKey(pd => pd.PurchaseId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Cascade);
 
+            // Product -> PurchaseDetail
             modelBuilder.Entity<PurchaseDetail>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(pd => pd.ProductId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+
+            // Purchase -> PurchaseReturn
+            modelBuilder.Entity<PurchaseReturn>()
+                .HasOne<Purchase>()
+                .WithMany()
+                .HasForeignKey(pr => pr.PurchaseId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // PurchaseReturn -> PurchaseReturnDetail
+            modelBuilder.Entity<PurchaseReturnDetail>()
+                .HasOne<PurchaseReturn>()
+                .WithMany()
+                .HasForeignKey(prd => prd.PurchaseReturnId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            // PurchaseDetail -> PurchaseReturnDetail
+            modelBuilder.Entity<PurchaseReturnDetail>()
+                .HasOne<PurchaseDetail>()
+                .WithMany()
+                .HasForeignKey(prd => prd.PurchaseDetailId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            // Product -> PurchaseReturnDetail
+            modelBuilder.Entity<PurchaseReturnDetail>()
+                .HasOne<Product>()
+                .WithMany()
+                .HasForeignKey(prd => prd.ProductId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+
+            // Purchase -> PurchasePayment
             modelBuilder.Entity<PurchasePayment>()
                 .HasOne<Purchase>()
                 .WithMany()
                 .HasForeignKey(pp => pp.PurchaseId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // Sale -> SalePayment
             modelBuilder.Entity<SalePayment>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sp => sp.SaleId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+
+            // Sale -> SaleReturn
             modelBuilder.Entity<SaleReturn>()
                 .HasOne<Sale>()
                 .WithMany()
                 .HasForeignKey(sr => sr.SaleId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // SaleReturn -> SaleReturnDetail
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<SaleReturn>()
                 .WithMany()
                 .HasForeignKey(srd => srd.SaleReturnId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Cascade);
 
+            // SaleDetails -> SaleReturnDetail
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<SaleDetails>()
                 .WithMany()
                 .HasForeignKey(srd => srd.SaleDetailId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // Product -> SaleReturnDetail
             modelBuilder.Entity<SaleReturnDetail>()
                 .HasOne<Product>()
                 .WithMany()
                 .HasForeignKey(srd => srd.ProductId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+
+            // Customer -> CustomerCreditTransaction
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .HasOne<Customer>()
                 .WithMany()
                 .HasForeignKey(cct => cct.CustomerId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // SaleReturn -> CustomerCreditTransaction
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .HasOne<SaleReturn>()
                 .WithMany()
                 .HasForeignKey(cct => cct.SaleReturnId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+
+            // Supplier -> SupplierCreditTransaction
             modelBuilder.Entity<SupplierCreditTransaction>()
                 .HasOne<Supplier>()
                 .WithMany()
                 .HasForeignKey(sct => sct.SupplierId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
+            // Purchase -> SupplierCreditTransaction
             modelBuilder.Entity<SupplierCreditTransaction>()
                 .HasOne<Purchase>()
                 .WithMany()
                 .HasForeignKey(sct => sct.PurchaseId)
-                .OnDelete(DeleteBehavior.ClientSetNull);
+                .OnDelete(DeleteBehavior.Restrict);
 
 
             // =====================================
