@@ -21,5 +21,10 @@ namespace SalesManagement.Model.Entities
 
         [Range(typeof(decimal), "0", "9999999999999999")]
         public decimal TotalPrice { get; set; }
+
+        // Navigation Properties
+        public Purchase? Purchase { get; set; }
+
+        public Product? Product { get; set; }
     }
 }

@@ -28,6 +28,9 @@ namespace SalesManagement.API.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid unit ID." });
+
             var unit = await _unitService.GetByIdAsync(id);
 
             if (unit == null)
@@ -40,48 +43,69 @@ namespace SalesManagement.API.Controllers
         [HttpPost]
         public async Task<IActionResult> Create(Unit unit)
         {
-            if (string.IsNullOrWhiteSpace(unit.Name))
-                return BadRequest(new { message = "Unit name is required." });
+            try
+            {
+                var createdUnit = await _unitService.CreateAsync(unit);
 
-            if (string.IsNullOrWhiteSpace(unit.ShortName))
-                return BadRequest(new { message = "Unit short name is required." });
-
-            var createdUnit = await _unitService.CreateAsync(unit);
-
-            return CreatedAtAction(
-                nameof(GetById),
-                new { id = createdUnit.Id },
-                createdUnit);
+                return CreatedAtAction(
+                    nameof(GetById),
+                    new { id = createdUnit.Id },
+                    createdUnit);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
 
         // PUT: api/Unit/1
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, Unit unit)
         {
-            if (string.IsNullOrWhiteSpace(unit.Name))
-                return BadRequest(new { message = "Unit name is required." });
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid unit ID." });
 
-            if (string.IsNullOrWhiteSpace(unit.ShortName))
-                return BadRequest(new { message = "Unit short name is required." });
+            if (unit.Id != 0 && unit.Id != id)
+                return BadRequest(new
+                {
+                    message = "Route ID and unit ID do not match."
+                });
 
-            var updated = await _unitService.UpdateAsync(id, unit);
+            try
+            {
+                var updated = await _unitService.UpdateAsync(id, unit);
 
-            if (!updated)
-                return NotFound(new { message = "Unit not found." });
+                if (!updated)
+                    return NotFound(new { message = "Unit not found." });
 
-            return Ok(new { message = "Unit updated successfully." });
+                return Ok(new { message = "Unit updated successfully." });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
 
         // DELETE: api/Unit/1
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)
         {
-            var deleted = await _unitService.DeleteAsync(id);
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid unit ID." });
 
-            if (!deleted)
-                return NotFound(new { message = "Unit not found." });
+            try
+            {
+                var deleted = await _unitService.DeleteAsync(id);
 
-            return Ok(new { message = "Unit deleted successfully." });
+                if (!deleted)
+                    return NotFound(new { message = "Unit not found." });
+
+                return Ok(new { message = "Unit deleted successfully." });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
     }
 }

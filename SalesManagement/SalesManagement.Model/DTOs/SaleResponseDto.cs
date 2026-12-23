@@ -19,7 +19,21 @@ namespace SalesManagement.Model.DTOs
 
         public decimal NetAmount { get; set; }
 
+        // Actual payment received from customer
+        public decimal PaidAmount { get; set; }
+
+        // Outstanding amount
+        public decimal DueAmount => NetAmount - PaidAmount;
+
         public string? Notes { get; set; }
+
+        // 1 = Active
+        // Other status values are managed by Sales business logic
+        public int Status { get; set; }
+
+        public string? CancellationReason { get; set; }
+
+        public DateTime? CancelledAt { get; set; }
 
         public List<SaleDetailResponseDto> Items { get; set; } = new();
     }

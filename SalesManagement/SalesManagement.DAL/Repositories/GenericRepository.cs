@@ -1,6 +1,5 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using SalesManagement.DAL.Data;
-using System.Linq.Expressions;
 
 namespace SalesManagement.DAL.Repositories
 {

@@ -21,7 +21,6 @@ namespace SalesManagement.API.Controllers
         public async Task<IActionResult> GetAll()
         {
             var categories = await _categoryService.GetAllAsync();
-
             return Ok(categories);
         }
 
@@ -29,6 +28,9 @@ namespace SalesManagement.API.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid category ID." });
+
             var category = await _categoryService.GetByIdAsync(id);
 
             if (category == null)
@@ -41,42 +43,70 @@ namespace SalesManagement.API.Controllers
         [HttpPost]
         public async Task<IActionResult> Create(Category category)
         {
-            if (string.IsNullOrWhiteSpace(category.Name))
-                return BadRequest(new { message = "Category name is required." });
+            try
+            {
+                var createdCategory =
+                    await _categoryService.CreateAsync(category);
 
-            var createdCategory = await _categoryService.CreateAsync(category);
-
-            return CreatedAtAction(
-                nameof(GetById),
-                new { id = createdCategory.Id },
-                createdCategory);
+                return CreatedAtAction(
+                    nameof(GetById),
+                    new { id = createdCategory.Id },
+                    createdCategory);
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
 
         // PUT: api/Category/1
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, Category category)
         {
-            if (string.IsNullOrWhiteSpace(category.Name))
-                return BadRequest(new { message = "Category name is required." });
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid category ID." });
 
-            var updated = await _categoryService.UpdateAsync(id, category);
+            if (category.Id != 0 && category.Id != id)
+                return BadRequest(new
+                {
+                    message = "Route ID and category ID do not match."
+                });
 
-            if (!updated)
-                return NotFound(new { message = "Category not found." });
+            try
+            {
+                var updated = await _categoryService.UpdateAsync(id, category);
 
-            return Ok(new { message = "Category updated successfully." });
+                if (!updated)
+                    return NotFound(new { message = "Category not found." });
+
+                return Ok(new { message = "Category updated successfully." });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
 
         // DELETE: api/Category/1
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)
         {
-            var deleted = await _categoryService.DeleteAsync(id);
+            if (id <= 0)
+                return BadRequest(new { message = "Invalid category ID." });
 
-            if (!deleted)
-                return NotFound(new { message = "Category not found." });
+            try
+            {
+                var deleted = await _categoryService.DeleteAsync(id);
 
-            return Ok(new { message = "Category deleted successfully." });
+                if (!deleted)
+                    return NotFound(new { message = "Category not found." });
+
+                return Ok(new { message = "Category deleted successfully." });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new { message = ex.Message });
+            }
         }
     }
 }

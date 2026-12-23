@@ -786,6 +786,12 @@ namespace SalesManagement.DAL.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.HasIndex("ShortName")
+                        .IsUnique();
+
                     b.ToTable("Units");
 
                     b.HasData(

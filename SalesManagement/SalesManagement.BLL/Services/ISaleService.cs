@@ -21,5 +21,10 @@ namespace SalesManagement.BLL.Services
         Task UpdateAsync(Sale sale);
 
         Task DeleteAsync(int id);
+
+        // Add Payment to Existing Sale
+        Task<bool> AddPaymentAsync(
+            int saleId,
+            CreateSalePaymentRequestDto request);
     }
 }

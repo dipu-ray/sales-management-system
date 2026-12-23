@@ -29,6 +29,14 @@ namespace SalesManagement.API.Controllers
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid product ID."
+                });
+            }
+
             var product = await _productService.GetByIdAsync(id);
 
             if (product == null)
@@ -46,6 +54,14 @@ namespace SalesManagement.API.Controllers
         [HttpPost]
         public async Task<IActionResult> Create(Product product)
         {
+            if (product == null)
+            {
+                return BadRequest(new
+                {
+                    message = "Product data is required."
+                });
+            }
+
             if (string.IsNullOrWhiteSpace(product.Name))
             {
                 return BadRequest(new
@@ -87,6 +103,15 @@ namespace SalesManagement.API.Controllers
             }
             catch (ArgumentException ex)
             {
+                if (ex.Message ==
+                    "A product with this product code already exists.")
+                {
+                    return Conflict(new
+                    {
+                        message = ex.Message
+                    });
+                }
+
                 return BadRequest(new
                 {
                     message = ex.Message
@@ -98,6 +123,22 @@ namespace SalesManagement.API.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, Product product)
         {
+            if (id <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid product ID."
+                });
+            }
+
+            if (product == null)
+            {
+                return BadRequest(new
+                {
+                    message = "Product data is required."
+                });
+            }
+
             if (id != product.Id)
             {
                 return BadRequest(new
@@ -143,6 +184,15 @@ namespace SalesManagement.API.Controllers
             }
             catch (ArgumentException ex)
             {
+                if (ex.Message ==
+                    "A product with this product code already exists.")
+                {
+                    return Conflict(new
+                    {
+                        message = ex.Message
+                    });
+                }
+
                 return BadRequest(new
                 {
                     message = ex.Message
@@ -161,6 +211,14 @@ namespace SalesManagement.API.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)
         {
+            if (id <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid product ID."
+                });
+            }
+
             try
             {
                 await _productService.DeleteAsync(id);
@@ -168,6 +226,13 @@ namespace SalesManagement.API.Controllers
                 return Ok(new
                 {
                     message = "Product deleted successfully."
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new
+                {
+                    message = ex.Message
                 });
             }
             catch (KeyNotFoundException ex)

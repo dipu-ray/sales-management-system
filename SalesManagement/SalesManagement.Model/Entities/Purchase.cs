@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿
+using System.ComponentModel.DataAnnotations;
 
 namespace SalesManagement.Model.Entities
 {
@@ -48,5 +49,11 @@ namespace SalesManagement.Model.Entities
         // 2 = Keep as Supplier Advance
         [Range(1, 2)]
         public int? SettlementType { get; set; }
+
+        // Navigation Properties
+        public Supplier? Supplier { get; set; }
+
+        public ICollection<PurchaseDetail> PurchaseDetails { get; set; }
+            = new List<PurchaseDetail>();
     }
 }

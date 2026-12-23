@@ -6,6 +6,7 @@ namespace SalesManagement.Model.DTOs
     public class CreateSupplierLedgerAdjustmentDto
     {
         [Required]
+        [Range(1, int.MaxValue)]
         public int SupplierId { get; set; }
 
         // 1 = Debit, 2 = Credit

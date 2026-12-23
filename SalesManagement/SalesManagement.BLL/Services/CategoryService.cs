@@ -29,6 +29,19 @@ namespace SalesManagement.BLL.Services
         public async Task<Category> CreateAsync(Category category)
         {
             category.Id = 0;
+            category.Name = category.Name.Trim();
+            category.Description = category.Description?.Trim();
+
+            var categories = await _unitOfWork.Categories.GetAllAsync();
+
+            bool nameExists = categories.Any(c =>
+                c.Name.Equals(
+                    category.Name,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (nameExists)
+                throw new InvalidOperationException(
+                    "A category with this name already exists.");
 
             await _unitOfWork.Categories.AddAsync(category);
             await _unitOfWork.SaveAsync();
@@ -44,6 +57,21 @@ namespace SalesManagement.BLL.Services
 
             if (existingCategory == null)
                 return false;
+
+            category.Name = category.Name.Trim();
+            category.Description = category.Description?.Trim();
+
+            var categories = await _unitOfWork.Categories.GetAllAsync();
+
+            bool nameExists = categories.Any(c =>
+                c.Id != id &&
+                c.Name.Equals(
+                    category.Name,
+                    StringComparison.OrdinalIgnoreCase));
+
+            if (nameExists)
+                throw new InvalidOperationException(
+                    "A category with this name already exists.");
 
             existingCategory.Name = category.Name;
             existingCategory.Description = category.Description;
@@ -64,6 +92,13 @@ namespace SalesManagement.BLL.Services
 
             if (category == null)
                 return false;
+
+            bool hasProducts =
+                await _unitOfWork.Products.HasProductsByCategoryAsync(id);
+
+            if (hasProducts)
+                throw new InvalidOperationException(
+                    "Cannot delete this category because products are assigned to it.");
 
             _unitOfWork.Categories.Delete(category);
 

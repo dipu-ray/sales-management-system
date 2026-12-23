@@ -136,9 +136,11 @@ namespace SalesManagement.DAL.Data
             modelBuilder.Entity<Category>(entity =>
             {
                 entity.Property(c => c.Name)
+                    .HasMaxLength(100)
                     .IsRequired();
 
                 entity.Property(c => c.Description)
+                    .HasMaxLength(500)
                     .IsRequired(false);
 
                 entity.HasData(
@@ -160,10 +162,20 @@ namespace SalesManagement.DAL.Data
             modelBuilder.Entity<Unit>(entity =>
             {
                 entity.Property(u => u.Name)
+                    .HasMaxLength(100)
                     .IsRequired();
 
                 entity.Property(u => u.ShortName)
+                    .HasMaxLength(20)
                     .IsRequired();
+
+                // Unique Unit Name
+                entity.HasIndex(u => u.Name)
+                    .IsUnique();
+
+                // Unique Unit Short Name
+                entity.HasIndex(u => u.ShortName)
+                    .IsUnique();
 
                 entity.HasData(
                     new Unit
@@ -455,28 +467,26 @@ namespace SalesManagement.DAL.Data
                 .HasForeignKey(sd => sd.ProductId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-
             // Supplier -> Purchase
             modelBuilder.Entity<Purchase>()
-                .HasOne<Supplier>()
-                .WithMany()
+                .HasOne(p => p.Supplier)
+                .WithMany(s => s.Purchases)
                 .HasForeignKey(p => p.SupplierId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             // Purchase -> PurchaseDetail
             modelBuilder.Entity<PurchaseDetail>()
-                .HasOne<Purchase>()
-                .WithMany()
+                .HasOne(pd => pd.Purchase)
+                .WithMany(p => p.PurchaseDetails)
                 .HasForeignKey(pd => pd.PurchaseId)
                 .OnDelete(DeleteBehavior.Cascade);
 
             // Product -> PurchaseDetail
             modelBuilder.Entity<PurchaseDetail>()
-                .HasOne<Product>()
-                .WithMany()
+                .HasOne(pd => pd.Product)
+                .WithMany(p => p.PurchaseDetails)
                 .HasForeignKey(pd => pd.ProductId)
                 .OnDelete(DeleteBehavior.Restrict);
-
 
             // Purchase -> PurchaseReturn
             modelBuilder.Entity<PurchaseReturn>()

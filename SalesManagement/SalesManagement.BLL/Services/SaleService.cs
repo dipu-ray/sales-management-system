@@ -49,6 +49,10 @@ namespace SalesManagement.BLL.Services
                     TotalAmount = sale.TotalAmount,
                     Discount = sale.Discount,
                     NetAmount = sale.NetAmount,
+                    PaidAmount = sale.PaidAmount,
+                    Status = sale.Status,
+                    CancellationReason = sale.CancellationReason,
+                    CancelledAt = sale.CancelledAt,
                     Notes = sale.Notes
                 }
             ).ToListAsync();
@@ -105,6 +109,10 @@ namespace SalesManagement.BLL.Services
                     TotalAmount = s.TotalAmount,
                     Discount = s.Discount,
                     NetAmount = s.NetAmount,
+                    PaidAmount = s.PaidAmount,
+                    Status = s.Status,
+                    CancellationReason = s.CancellationReason,
+                    CancelledAt = s.CancelledAt,
                     Notes = s.Notes
                 }
             ).FirstOrDefaultAsync();
@@ -253,6 +261,77 @@ namespace SalesManagement.BLL.Services
                 await _unitOfWork.SaveAsync();
 
                 await transaction.CommitAsync();
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+
+        // ADD PAYMENT TO EXISTING SALE
+        public async Task<bool> AddPaymentAsync(
+            int saleId,
+            CreateSalePaymentRequestDto request)
+        {
+            if (saleId <= 0)
+                throw new ArgumentException("Invalid sale ID.");
+
+            if (request == null)
+                throw new ArgumentException("Payment request is required.");
+
+            if (request.Amount <= 0)
+                throw new ArgumentException(
+                    "Payment amount must be greater than zero.");
+
+            if (request.PaymentMethod < 1 ||
+                request.PaymentMethod > 4)
+                throw new ArgumentException(
+                    "Invalid payment method.");
+
+            var sale = await _context.Sales
+                .FirstOrDefaultAsync(s => s.Id == saleId);
+
+            if (sale == null)
+                return false;
+
+            if (sale.Status != 1)
+                throw new ArgumentException(
+                    "Payment cannot be added to an inactive sale.");
+
+            var dueAmount = sale.NetAmount - sale.PaidAmount;
+
+            if (dueAmount <= 0)
+                throw new ArgumentException(
+                    "This sale has no outstanding due.");
+
+            if (request.Amount > dueAmount)
+                throw new ArgumentException(
+                    $"Payment amount cannot exceed due amount. Due: {dueAmount:0.00}");
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
+
+            try
+            {
+                var payment = new SalePayment
+                {
+                    SaleId = saleId,
+                    Amount = request.Amount,
+                    PaymentMethod = request.PaymentMethod,
+                    PaymentDate = DateTime.UtcNow,
+                    Notes = request.Notes
+                };
+
+                await _context.SalePayments.AddAsync(payment);
+
+                sale.PaidAmount += request.Amount;
+
+                await _context.SaveChangesAsync();
+
+                await transaction.CommitAsync();
+
+                return true;
             }
             catch
             {

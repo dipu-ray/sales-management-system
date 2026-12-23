@@ -1,4 +1,5 @@
-﻿using System.ComponentModel.DataAnnotations;
+﻿
+using System.ComponentModel.DataAnnotations;
 
 namespace SalesManagement.Model.Entities
 {
@@ -22,5 +23,9 @@ namespace SalesManagement.Model.Entities
         public string? Address { get; set; }
 
         public decimal OpeningBalance { get; set; } = 0;
+
+        // Navigation Property
+        public ICollection<Purchase> Purchases { get; set; }
+            = new List<Purchase>();
     }
 }
