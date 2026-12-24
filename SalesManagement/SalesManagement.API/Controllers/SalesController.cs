@@ -1,8 +1,10 @@
 ﻿
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using SalesManagement.BLL.Exceptions;
 using SalesManagement.BLL.Services;
-using SalesManagement.Model.Entities;
 using SalesManagement.Model.DTOs;
+using SalesManagement.Model.Entities;
 
 namespace SalesManagement.API.Controllers
 {
@@ -19,6 +21,7 @@ namespace SalesManagement.API.Controllers
 
         // GET: api/Sales
         [HttpGet]
+        [ProducesResponseType(StatusCodes.Status200OK)]
         public async Task<IActionResult> GetAll()
         {
             var sales = await _saleService.GetAllWithDetailsAsync();
@@ -28,38 +31,65 @@ namespace SalesManagement.API.Controllers
 
         // GET: api/Sales/5
         [HttpGet("{id}")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0)
+                return BadRequest(new
+                {
+                    message = "Invalid sale ID."
+                });
+
             var sale = await _saleService.GetDetailsByIdAsync(id);
 
             if (sale == null)
-                return NotFound(new { message = "Sale not found." });
+                return NotFound(new
+                {
+                    message = "Sale not found."
+                });
 
             return Ok(sale);
         }
 
         // POST: api/Sales
         [HttpPost]
+        [ProducesResponseType(StatusCodes.Status201Created)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
         public async Task<IActionResult> Create(CreateSaleRequest request)
         {
             if (request.Items == null || !request.Items.Any())
             {
-                return BadRequest("At least one product is required.");
+                return BadRequest(new
+                {
+                    message = "At least one product is required."
+                });
             }
 
             if (request.Discount < 0)
             {
-                return BadRequest("Discount cannot be negative.");
+                return BadRequest(new
+                {
+                    message = "Discount cannot be negative."
+                });
             }
 
             if (string.IsNullOrWhiteSpace(request.InvoiceNumber))
             {
-                return BadRequest("Invoice number is required.");
+                return BadRequest(new
+                {
+                    message = "Invoice number is required."
+                });
             }
 
             if (request.CustomerId <= 0)
             {
-                return BadRequest("Please select a valid customer.");
+                return BadRequest(new
+                {
+                    message = "Please select a valid customer."
+                });
             }
 
             var sale = new Sale
@@ -71,8 +101,8 @@ namespace SalesManagement.API.Controllers
                 Notes = request.Notes
             };
 
-            // Do not calculate prices using client-submitted UnitPrice.
-            // SaleService will use actual database SellingPrice.
+            // SaleService uses actual database SellingPrice.
+            // Client-submitted UnitPrice is not trusted.
             var saleDetails = request.Items.Select(item =>
                 new SaleDetails
                 {
@@ -86,34 +116,76 @@ namespace SalesManagement.API.Controllers
             {
                 await _saleService.AddWithDetailsAsync(sale, saleDetails);
 
-                return Ok(new
+                return CreatedAtAction(
+                    nameof(GetById),
+                    new { id = sale.Id },
+                    new
+                    {
+                        message = "Sale created successfully.",
+                        saleId = sale.Id,
+                        invoiceNumber = sale.InvoiceNumber,
+                        totalAmount = sale.TotalAmount,
+                        discount = sale.Discount,
+                        netAmount = sale.NetAmount
+                    }
+                );
+            }
+            catch (DuplicateInvoiceException ex)
+            {
+                return Conflict(new
                 {
-                    message = "Sale created successfully.",
-                    saleId = sale.Id,
-                    invoiceNumber = sale.InvoiceNumber,
-                    totalAmount = sale.TotalAmount,
-                    discount = sale.Discount,
-                    netAmount = sale.NetAmount
+                    message = ex.Message
                 });
             }
-            catch (Exception ex)
+            catch (InvalidOperationException ex)
             {
                 return BadRequest(new
                 {
                     message = ex.Message
                 });
             }
+            catch (DbUpdateException)
+            {
+                return Conflict(new
+                {
+                    message = "Sale could not be saved because of a database constraint conflict."
+                });
+            }
         }
 
-        // DELETE: api/Sales/5
-        [HttpDelete("{id}")]
-        public async Task<IActionResult> Delete(int id)
+        // POST: api/Sales/5/payment
+        [HttpPost("{id}/payment")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public async Task<IActionResult> AddPayment(
+            int id,
+            CreateSalePaymentRequestDto request)
         {
+            if (id <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid sale ID."
+                });
+            }
+
+            var existingSale = await _saleService.GetByIdAsync(id);
+
+            if (existingSale == null)
+            {
+                return NotFound(new
+                {
+                    message = "Sale not found."
+                });
+            }
+
             try
             {
-                var existingSale = await _saleService.GetByIdAsync(id);
+                var paymentAdded = await _saleService.AddPaymentAsync(id, request);
 
-                if (existingSale == null)
+                if (!paymentAdded)
                 {
                     return NotFound(new
                     {
@@ -121,6 +193,64 @@ namespace SalesManagement.API.Controllers
                     });
                 }
 
+                var updatedSale = await _saleService.GetDetailsByIdAsync(id);
+
+                if (updatedSale == null)
+                {
+                    return NotFound(new
+                    {
+                        message = "Sale not found."
+                    });
+                }
+
+                return Ok(new
+                {
+                    message = "Sale payment recorded successfully.",
+                    sale = updatedSale
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new
+                {
+                    message = "Payment could not be saved because of a database conflict."
+                });
+            }
+        }
+
+        // DELETE: api/Sales/5
+        [HttpDelete("{id}")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public async Task<IActionResult> Delete(int id)
+        {
+            if (id <= 0)
+                return BadRequest(new
+                {
+                    message = "Invalid sale ID."
+                });
+
+            var existingSale = await _saleService.GetByIdAsync(id);
+
+            if (existingSale == null)
+            {
+                return NotFound(new
+                {
+                    message = "Sale not found."
+                });
+            }
+
+            try
+            {
                 await _saleService.DeleteAsync(id);
 
                 return Ok(new
@@ -128,11 +258,18 @@ namespace SalesManagement.API.Controllers
                     message = "Sale deleted and stock restored successfully."
                 });
             }
-            catch (Exception ex)
+            catch (InvalidOperationException ex)
             {
-                return BadRequest(new
+                return Conflict(new
                 {
                     message = ex.Message
+                });
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new
+                {
+                    message = "Cannot delete this sale because related records exist."
                 });
             }
         }

@@ -70,10 +70,10 @@ namespace SalesManagement.BLL.Services
         {
             var supplier = new Supplier
             {
-                Name = request.Name,
-                Phone = request.Phone,
-                Email = request.Email,
-                Address = request.Address,
+                Name = request.Name.Trim(),
+                Phone = request.Phone.Trim(),
+                Email = request.Email?.Trim(),
+                Address = request.Address?.Trim(),
                 OpeningBalance = request.OpeningBalance
             };
 
@@ -105,11 +105,36 @@ namespace SalesManagement.BLL.Services
             if (existingSupplier == null)
                 return false;
 
-            existingSupplier.Name = request.Name;
-            existingSupplier.Phone = request.Phone;
-            existingSupplier.Email = request.Email;
-            existingSupplier.Address = request.Address;
-            existingSupplier.OpeningBalance = request.OpeningBalance;
+            // Check whether the supplier has financial history.
+            bool hasFinancialHistory =
+                await _context.Purchases
+                    .AnyAsync(p => p.SupplierId == id)
+                ||
+                await _context.SupplierLedgerAdjustments
+                    .AnyAsync(a => a.SupplierId == id)
+                ||
+                await _context.SupplierCreditTransactions
+                    .AnyAsync(t => t.SupplierId == id);
+
+            // Prevent OpeningBalance changes after financial transactions.
+            if (hasFinancialHistory &&
+                request.OpeningBalance != existingSupplier.OpeningBalance)
+            {
+                throw new InvalidOperationException(
+                    "Opening balance cannot be changed because this supplier already has financial transactions.");
+            }
+
+            // Update supplier information.
+            existingSupplier.Name = request.Name.Trim();
+            existingSupplier.Phone = request.Phone.Trim();
+            existingSupplier.Email = request.Email?.Trim();
+            existingSupplier.Address = request.Address?.Trim();
+
+            // OpeningBalance can change only before financial history exists.
+            if (!hasFinancialHistory)
+            {
+                existingSupplier.OpeningBalance = request.OpeningBalance;
+            }
 
             _unitOfWork.Suppliers.Update(existingSupplier);
 
@@ -269,10 +294,7 @@ namespace SalesManagement.BLL.Services
 
             foreach (var purchase in purchases)
             {
-                // =====================================
                 // Purchase Payable
-                // =====================================
-
                 events.Add(new LedgerEvent
                 {
                     TransactionDate = purchase.PurchaseDate,
@@ -283,10 +305,7 @@ namespace SalesManagement.BLL.Services
                     PayableIncrease = purchase.NetAmount
                 });
 
-                // =====================================
                 // Supplier Advance Adjustment
-                // =====================================
-
                 if (purchase.AdvanceAdjustedAmount > 0)
                 {
                     events.Add(new LedgerEvent
@@ -297,12 +316,8 @@ namespace SalesManagement.BLL.Services
                         ReferenceNumber = purchase.InvoiceNumber,
                         Description =
                             "Existing supplier advance adjusted against purchase",
-
-                        // Advance adjustment settles payable
                         PayableDecrease =
                             purchase.AdvanceAdjustedAmount,
-
-                        // Existing supplier advance is consumed
                         AdvanceDecrease =
                             purchase.AdvanceAdjustedAmount
                     });
@@ -312,10 +327,7 @@ namespace SalesManagement.BLL.Services
                     .Where(p => p.PurchaseId == purchase.Id)
                     .ToList();
 
-                // =====================================
                 // Supplier Payments
-                // =====================================
-
                 foreach (var payment in purchasePayments)
                 {
                     events.Add(new LedgerEvent
@@ -330,10 +342,7 @@ namespace SalesManagement.BLL.Services
                     });
                 }
 
-                // =====================================
                 // Cancelled Purchase
-                // =====================================
-
                 if (purchase.Status == 2)
                 {
                     decimal totalPaid =
@@ -348,10 +357,7 @@ namespace SalesManagement.BLL.Services
                     DateTime cancellationDate =
                         purchase.CancelledAt ?? purchase.PurchaseDate;
 
-                    // =====================================
                     // Reverse Remaining Payable
-                    // =====================================
-
                     if (remainingDue > 0)
                     {
                         events.Add(new LedgerEvent
@@ -366,10 +372,7 @@ namespace SalesManagement.BLL.Services
                         });
                     }
 
-                    // =====================================
                     // Restore Previously Adjusted Advance
-                    // =====================================
-
                     if (purchase.AdvanceAdjustedAmount > 0)
                     {
                         events.Add(new LedgerEvent
@@ -380,16 +383,12 @@ namespace SalesManagement.BLL.Services
                             ReferenceNumber = purchase.InvoiceNumber,
                             Description =
                                 "Previously adjusted supplier advance restored after purchase cancellation",
-
                             AdvanceIncrease =
                                 purchase.AdvanceAdjustedAmount
                         });
                     }
 
-                    // =====================================
                     // Settlement Type 1 = Refund Received
-                    // =====================================
-
                     if (purchase.SettlementType == 1 &&
                         totalPaid > 0)
                     {
@@ -405,10 +404,7 @@ namespace SalesManagement.BLL.Services
                         });
                     }
 
-                    // =====================================
                     // Settlement Type 2 = Supplier Advance
-                    // =====================================
-
                     if (purchase.SettlementType == 2 &&
                         totalPaid > 0)
                     {
@@ -438,39 +434,41 @@ namespace SalesManagement.BLL.Services
                 if (purchase == null)
                     continue;
 
+                // Amount adjusted against supplier's payable
+                decimal dueAdjustedAmount =
+                    purchaseReturn.DueAdjustedAmount;
+
+                // Remaining amount after due adjustment
+                decimal remainingAmount = Math.Max(
+                    0,
+                    purchaseReturn.TotalReturnAmount
+                    - dueAdjustedAmount);
+
+                var ledgerEvent = new LedgerEvent
+                {
+                    TransactionDate = purchaseReturn.ReturnDate,
+                    Priority = 7,
+                    TransactionType = "Purchase Return",
+                    ReferenceNumber =
+                        $"{purchase.InvoiceNumber} / Return #{purchaseReturn.Id}",
+                    Description = purchaseReturn.ReturnReason,
+
+                    // First reduce supplier outstanding due
+                    PayableDecrease = dueAdjustedAmount
+                };
+
                 // SettlementType 1 = Refund Received
                 if (purchaseReturn.SettlementType == 1)
                 {
-                    events.Add(new LedgerEvent
-                    {
-                        TransactionDate = purchaseReturn.ReturnDate,
-                        Priority = 7,
-                        TransactionType = "Purchase Return Refund",
-                        ReferenceNumber =
-                            $"{purchase.InvoiceNumber} / Return #{purchaseReturn.Id}",
-                        Description =
-                            purchaseReturn.ReturnReason,
-                        RefundReceived =
-                            purchaseReturn.TotalReturnAmount
-                    });
+                    ledgerEvent.RefundReceived = remainingAmount;
                 }
-
                 // SettlementType 2 = Supplier Credit / Advance
                 else if (purchaseReturn.SettlementType == 2)
                 {
-                    events.Add(new LedgerEvent
-                    {
-                        TransactionDate = purchaseReturn.ReturnDate,
-                        Priority = 7,
-                        TransactionType = "Purchase Return Supplier Credit",
-                        ReferenceNumber =
-                            $"{purchase.InvoiceNumber} / Return #{purchaseReturn.Id}",
-                        Description =
-                            purchaseReturn.ReturnReason,
-                        AdvanceIncrease =
-                            purchaseReturn.TotalReturnAmount
-                    });
+                    ledgerEvent.AdvanceIncrease = remainingAmount;
                 }
+
+                events.Add(ledgerEvent);
             }
 
             // =====================================
@@ -579,7 +577,6 @@ namespace SalesManagement.BLL.Services
                     totalAdvanceCreated += item.AdvanceIncrease;
                 }
 
-                // Includes advance adjusted against purchases.
                 totalAdvanceAdjusted += item.AdvanceDecrease;
 
                 totalRefundReceived += item.RefundReceived;
@@ -652,3 +649,4 @@ namespace SalesManagement.BLL.Services
         }
     }
 }
+    

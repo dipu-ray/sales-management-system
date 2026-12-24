@@ -37,6 +37,8 @@ namespace SalesManagement.Model.Entities
     {
         StockIn = 1,
         StockOut = 2,
-        Adjustment = 3
+        Adjustment = 3,
+        Sale = 4,
+        SaleCancellation = 5
     }
 }

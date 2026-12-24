@@ -163,15 +163,19 @@ namespace SalesManagement.BLL.Services
             }
 
             // Calculate Stock In
+            // Includes normal Stock In and Sale Cancellation
             var totalStockIn = transactions
                 .Where(x =>
-                    x.TransactionType == InventoryTransactionType.StockIn)
+                    x.TransactionType == InventoryTransactionType.StockIn ||
+                    x.TransactionType == InventoryTransactionType.SaleCancellation)
                 .Sum(x => x.QuantityChange);
 
             // Calculate Stock Out
+            // Includes normal Stock Out and Sale
             var totalStockOut = transactions
                 .Where(x =>
-                    x.TransactionType == InventoryTransactionType.StockOut)
+                    x.TransactionType == InventoryTransactionType.StockOut ||
+                    x.TransactionType == InventoryTransactionType.Sale)
                 .Sum(x => Math.Abs(x.QuantityChange));
 
             // Calculate Net Adjustment

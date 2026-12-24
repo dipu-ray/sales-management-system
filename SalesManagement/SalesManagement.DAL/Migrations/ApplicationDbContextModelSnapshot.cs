@@ -369,6 +369,10 @@ namespace SalesManagement.DAL.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
 
+                    b.Property<decimal>("DueAdjustedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("Notes")
                         .HasMaxLength(500)
                         .HasColumnType("nvarchar(500)");
@@ -850,26 +854,32 @@ namespace SalesManagement.DAL.Migrations
 
             modelBuilder.Entity("SalesManagement.Model.Entities.Purchase", b =>
                 {
-                    b.HasOne("SalesManagement.Model.Entities.Supplier", null)
-                        .WithMany()
+                    b.HasOne("SalesManagement.Model.Entities.Supplier", "Supplier")
+                        .WithMany("Purchases")
                         .HasForeignKey("SupplierId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.Navigation("Supplier");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.PurchaseDetail", b =>
                 {
-                    b.HasOne("SalesManagement.Model.Entities.Product", null)
-                        .WithMany()
+                    b.HasOne("SalesManagement.Model.Entities.Product", "Product")
+                        .WithMany("PurchaseDetails")
                         .HasForeignKey("ProductId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("SalesManagement.Model.Entities.Purchase", null)
-                        .WithMany()
+                    b.HasOne("SalesManagement.Model.Entities.Purchase", "Purchase")
+                        .WithMany("PurchaseDetails")
                         .HasForeignKey("PurchaseId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Product");
+
+                    b.Navigation("Purchase");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.PurchasePayment", b =>
@@ -1000,6 +1010,21 @@ namespace SalesManagement.DAL.Migrations
             modelBuilder.Entity("SalesManagement.Model.Entities.Category", b =>
                 {
                     b.Navigation("Products");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Product", b =>
+                {
+                    b.Navigation("PurchaseDetails");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Purchase", b =>
+                {
+                    b.Navigation("PurchaseDetails");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.Supplier", b =>
+                {
+                    b.Navigation("Purchases");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.Unit", b =>

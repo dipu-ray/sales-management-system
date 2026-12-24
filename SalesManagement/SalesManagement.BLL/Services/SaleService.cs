@@ -4,6 +4,7 @@ using SalesManagement.DAL.Data;
 using SalesManagement.DAL.Repositories;
 using SalesManagement.Model.Entities;
 using SalesManagement.Model.DTOs;
+using SalesManagement.BLL.Exceptions;
 
 namespace SalesManagement.BLL.Services
 {
@@ -140,46 +141,41 @@ namespace SalesManagement.BLL.Services
             return sale;
         }
 
-        // ADD SALE
-        public async Task AddAsync(Sale sale)
-        {
-            await _unitOfWork.Sales.AddAsync(sale);
-            await _unitOfWork.SaveAsync();
-        }
-
-        // ADD SALE WITH DETAILS AND STOCK UPDATE
+        // ADD SALE WITH DETAILS, STOCK UPDATE AND INVENTORY LEDGER
         public async Task AddWithDetailsAsync(
             Sale sale,
             List<SaleDetails> saleDetails)
         {
+            if (sale == null)
+                throw new InvalidOperationException(
+                    "Sale information is required.");
+
             if (saleDetails == null || saleDetails.Count == 0)
-                throw new Exception("At least one product is required.");
+                throw new InvalidOperationException(
+                    "At least one product is required.");
 
-            // Validate Invoice Number
             if (string.IsNullOrWhiteSpace(sale.InvoiceNumber))
-                throw new Exception("Invoice number is required.");
+                throw new InvalidOperationException(
+                    "Invoice number is required.");
 
-            // Remove leading and trailing spaces
             sale.InvoiceNumber = sale.InvoiceNumber.Trim();
 
-            // Check Duplicate Invoice Number
             var invoiceExists = await _context.Sales
                 .AnyAsync(s => s.InvoiceNumber == sale.InvoiceNumber);
 
             if (invoiceExists)
-                throw new Exception(
-                    $"Invoice number '{sale.InvoiceNumber}' already exists.");
+                throw new DuplicateInvoiceException(
+                    sale.InvoiceNumber);
 
-            // Validate Customer ID
             if (sale.CustomerId <= 0)
-                throw new Exception("Please select a valid customer.");
+                throw new InvalidOperationException(
+                    "Please select a valid customer.");
 
-            // Check whether Customer exists in Database
-            var customer = await _unitOfWork.Customers
-                .GetByIdAsync(sale.CustomerId);
+            var customerExists = await _context.Customers
+                .AnyAsync(c => c.Id == sale.CustomerId);
 
-            if (customer == null)
-                throw new Exception(
+            if (!customerExists)
+                throw new InvalidOperationException(
                     $"Customer ID {sale.CustomerId} not found.");
 
             await using var transaction =
@@ -192,23 +188,31 @@ namespace SalesManagement.BLL.Services
                     .Distinct()
                     .ToList();
 
+                if (productIds.Any(id => id <= 0))
+                    throw new InvalidOperationException(
+                        "Invalid product ID.");
+
                 var products = await _context.Products
                     .Where(p => productIds.Contains(p.Id))
                     .ToDictionaryAsync(p => p.Id);
 
-                // Validate all products and quantities
                 foreach (var detail in saleDetails)
                 {
                     if (detail.Quantity <= 0)
-                        throw new Exception(
+                        throw new InvalidOperationException(
                             "Product quantity must be greater than zero.");
 
                     if (!products.ContainsKey(detail.ProductId))
-                        throw new Exception(
+                        throw new InvalidOperationException(
                             $"Product ID {detail.ProductId} not found.");
+
+                    var product = products[detail.ProductId];
+
+                    if (!product.IsActive)
+                        throw new InvalidOperationException(
+                            $"Product '{product.Name}' is inactive and cannot be sold.");
                 }
 
-                // Validate combined quantity for duplicate products
                 var groupedItems = saleDetails
                     .GroupBy(x => x.ProductId)
                     .ToList();
@@ -219,32 +223,46 @@ namespace SalesManagement.BLL.Services
                     var totalQuantity = group.Sum(x => x.Quantity);
 
                     if (product.StockQuantity < totalQuantity)
-                        throw new Exception(
-                            $"Insufficient stock for {product.Name}. Available: {product.StockQuantity}, Requested: {totalQuantity}.");
+                        throw new InvalidOperationException(
+                            $"Insufficient stock for {product.Name}. " +
+                            $"Available: {product.StockQuantity}, " +
+                            $"Requested: {totalQuantity}.");
                 }
 
-                // Use actual selling price from database
+                // Always use selling price from database
                 foreach (var detail in saleDetails)
                 {
                     var product = products[detail.ProductId];
 
                     detail.UnitPrice = product.SellingPrice;
-                    detail.TotalPrice = detail.Quantity * detail.UnitPrice;
+                    detail.TotalPrice =
+                        detail.Quantity * detail.UnitPrice;
                 }
 
-                // Calculate sale amounts on backend
-                sale.TotalAmount = saleDetails.Sum(x => x.TotalPrice);
+                sale.TotalAmount =
+                    saleDetails.Sum(x => x.TotalPrice);
 
-                if (sale.Discount < 0 || sale.Discount > sale.TotalAmount)
-                    throw new Exception("Invalid discount amount.");
+                if (sale.Discount < 0 ||
+                    sale.Discount > sale.TotalAmount)
+                {
+                    throw new InvalidOperationException(
+                        "Invalid discount amount.");
+                }
 
-                sale.NetAmount = sale.TotalAmount - sale.Discount;
+                sale.NetAmount =
+                    sale.TotalAmount - sale.Discount;
 
-                // Save sale
+                // Payment and status are controlled by backend
+                sale.PaidAmount = 0;
+                sale.Status = 1;
+                sale.CancellationReason = null;
+                sale.CancelledAt = null;
+
+                sale.Notes = sale.Notes?.Trim();
+
                 await _unitOfWork.Sales.AddAsync(sale);
                 await _unitOfWork.SaveAsync();
 
-                // Save sale details
                 foreach (var detail in saleDetails)
                 {
                     detail.SaleId = sale.Id;
@@ -252,10 +270,30 @@ namespace SalesManagement.BLL.Services
                     await _unitOfWork.SaleDetails.AddAsync(detail);
                 }
 
-                // Deduct combined quantity from stock
+                // Update Stock and Create Inventory Ledger Transactions
                 foreach (var group in groupedItems)
                 {
-                    products[group.Key].StockQuantity -= group.Sum(x => x.Quantity);
+                    var product = products[group.Key];
+
+                    var previousStock = product.StockQuantity;
+                    var quantity = group.Sum(x => x.Quantity);
+                    var newStock = previousStock - quantity;
+
+                    product.StockQuantity = newStock;
+
+                    var inventoryTransaction = new InventoryTransaction
+                    {
+                        ProductId = product.Id,
+                        TransactionType = InventoryTransactionType.Sale,
+                        QuantityChange = -quantity,
+                        PreviousStock = previousStock,
+                        NewStock = newStock,
+                        Remarks = $"Stock reduced for Sale Invoice: {sale.InvoiceNumber}",
+                        TransactionDate = DateTime.UtcNow
+                    };
+
+                    await _unitOfWork.Inventory.AddAsync(
+                        inventoryTransaction);
                 }
 
                 await _unitOfWork.SaveAsync();
@@ -270,57 +308,75 @@ namespace SalesManagement.BLL.Services
         }
 
         // ADD PAYMENT TO EXISTING SALE
+        // Uses SQL Server locking to prevent concurrent overpayment.
         public async Task<bool> AddPaymentAsync(
             int saleId,
             CreateSalePaymentRequestDto request)
         {
             if (saleId <= 0)
-                throw new ArgumentException("Invalid sale ID.");
+                throw new InvalidOperationException(
+                    "Invalid sale ID.");
 
             if (request == null)
-                throw new ArgumentException("Payment request is required.");
+                throw new InvalidOperationException(
+                    "Payment request is required.");
 
             if (request.Amount <= 0)
-                throw new ArgumentException(
+                throw new InvalidOperationException(
                     "Payment amount must be greater than zero.");
 
             if (request.PaymentMethod < 1 ||
                 request.PaymentMethod > 4)
-                throw new ArgumentException(
+            {
+                throw new InvalidOperationException(
                     "Invalid payment method.");
-
-            var sale = await _context.Sales
-                .FirstOrDefaultAsync(s => s.Id == saleId);
-
-            if (sale == null)
-                return false;
-
-            if (sale.Status != 1)
-                throw new ArgumentException(
-                    "Payment cannot be added to an inactive sale.");
-
-            var dueAmount = sale.NetAmount - sale.PaidAmount;
-
-            if (dueAmount <= 0)
-                throw new ArgumentException(
-                    "This sale has no outstanding due.");
-
-            if (request.Amount > dueAmount)
-                throw new ArgumentException(
-                    $"Payment amount cannot exceed due amount. Due: {dueAmount:0.00}");
+            }
 
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
+                // Acquire update lock on the Sale row.
+                // The lock remains until transaction completes.
+                var sale = await _context.Sales
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {saleId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (sale == null)
+                {
+                    await transaction.RollbackAsync();
+                    return false;
+                }
+
+                if (sale.Status != 1)
+                    throw new InvalidOperationException(
+                        "Payment cannot be added to an inactive sale.");
+
+                var dueAmount =
+                    sale.NetAmount - sale.PaidAmount;
+
+                if (dueAmount <= 0)
+                    throw new InvalidOperationException(
+                        "This sale has no outstanding due.");
+
+                if (request.Amount > dueAmount)
+                    throw new InvalidOperationException(
+                        $"Payment amount cannot exceed due amount. " +
+                        $"Due: {dueAmount:0.00}");
+
                 var payment = new SalePayment
                 {
                     SaleId = saleId,
                     Amount = request.Amount,
                     PaymentMethod = request.PaymentMethod,
                     PaymentDate = DateTime.UtcNow,
-                    Notes = request.Notes
+                    Notes = request.Notes?.Trim()
                 };
 
                 await _context.SalePayments.AddAsync(payment);
@@ -341,32 +397,86 @@ namespace SalesManagement.BLL.Services
         }
 
         // UPDATE SALE
+        // Only Notes can be updated for active sales.
         public async Task UpdateAsync(Sale sale)
         {
-            var existingSale = await _unitOfWork.Sales.GetByIdAsync(sale.Id);
+            if (sale == null)
+                throw new InvalidOperationException(
+                    "Sale information is required.");
+
+            if (sale.Id <= 0)
+                throw new InvalidOperationException(
+                    "Invalid sale ID.");
+
+            var existingSale =
+                await _unitOfWork.Sales.GetByIdAsync(sale.Id);
 
             if (existingSale == null)
-                return;
+                throw new InvalidOperationException(
+                    "Sale not found.");
 
-            existingSale.InvoiceNumber = sale.InvoiceNumber;
-            existingSale.CustomerId = sale.CustomerId;
-            existingSale.SaleDate = sale.SaleDate;
-            existingSale.TotalAmount = sale.TotalAmount;
-            existingSale.Discount = sale.Discount;
-            existingSale.NetAmount = sale.NetAmount;
-            existingSale.Notes = sale.Notes;
+            // Only active sales can be updated
+            if (existingSale.Status != 1)
+                throw new InvalidOperationException(
+                    "Only active sales can be updated.");
+
+            bool financialDataChanged =
+                !string.Equals(
+                    sale.InvoiceNumber?.Trim(),
+                    existingSale.InvoiceNumber,
+                    StringComparison.Ordinal)
+                ||
+                sale.CustomerId != existingSale.CustomerId
+                ||
+                sale.SaleDate != existingSale.SaleDate
+                ||
+                sale.TotalAmount != existingSale.TotalAmount
+                ||
+                sale.Discount != existingSale.Discount
+                ||
+                sale.NetAmount != existingSale.NetAmount;
+
+            if (financialDataChanged)
+                throw new InvalidOperationException(
+                    "Sale invoice, customer, date and financial details " +
+                    "cannot be changed after creation.");
+
+            existingSale.Notes = sale.Notes?.Trim();
 
             await _unitOfWork.SaveAsync();
         }
 
-        // DELETE SALE AND RESTORE STOCK
+        // DELETE SALE, RESTORE STOCK AND CREATE INVENTORY LEDGER
         public async Task DeleteAsync(int id)
         {
+            if (id <= 0)
+                throw new InvalidOperationException(
+                    "Invalid sale ID.");
+
             var sale = await _context.Sales
                 .FirstOrDefaultAsync(s => s.Id == id);
 
             if (sale == null)
                 return;
+
+            // Only active sales without financial history can be deleted
+            if (sale.Status != 1)
+                throw new InvalidOperationException(
+                    "Cancelled or returned sales cannot be deleted.");
+
+            var hasPayments = await _context.SalePayments
+                .AnyAsync(p => p.SaleId == id);
+
+            if (hasPayments || sale.PaidAmount > 0)
+                throw new InvalidOperationException(
+                    "This sale cannot be deleted because payment history exists.");
+
+            var hasReturns = await _context.SaleReturns
+                .AnyAsync(r => r.SaleId == id);
+
+            if (hasReturns)
+                throw new InvalidOperationException(
+                    "This sale cannot be deleted because return history exists.");
 
             await using var transaction =
                 await _context.Database.BeginTransactionAsync();
@@ -386,19 +496,49 @@ namespace SalesManagement.BLL.Services
                     .Where(p => productIds.Contains(p.Id))
                     .ToDictionaryAsync(p => p.Id);
 
-                // Restore stock
-                foreach (var detail in saleDetails)
+                // Group sale details by product
+                var groupedItems = saleDetails
+                    .GroupBy(sd => sd.ProductId)
+                    .ToList();
+
+                // Restore stock and create cancellation ledger transactions
+                foreach (var group in groupedItems)
                 {
-                    if (products.TryGetValue(detail.ProductId, out var product))
+                    var productId = group.Key;
+
+                    if (!products.TryGetValue(
+                        productId, out var product))
                     {
-                        product.StockQuantity += detail.Quantity;
+                        throw new InvalidOperationException(
+                            $"Product ID {productId} not found. " +
+                            "Sale cannot be deleted.");
                     }
+
+                    var previousStock = product.StockQuantity;
+                    var quantity = group.Sum(x => x.Quantity);
+                    var newStock = previousStock + quantity;
+
+                    product.StockQuantity = newStock;
+
+                    var inventoryTransaction = new InventoryTransaction
+                    {
+                        ProductId = product.Id,
+                        TransactionType =
+                            InventoryTransactionType.SaleCancellation,
+                        QuantityChange = quantity,
+                        PreviousStock = previousStock,
+                        NewStock = newStock,
+                        Remarks =
+                            $"Stock restored for deleted Sale Invoice: {sale.InvoiceNumber}",
+                        TransactionDate = DateTime.UtcNow
+                    };
+
+                    await _unitOfWork.Inventory.AddAsync(
+                        inventoryTransaction);
                 }
 
-                // Delete sale details first
                 _context.SaleDetails.RemoveRange(saleDetails);
 
-                // Delete main sale
                 _context.Sales.Remove(sale);
 
                 await _context.SaveChangesAsync();

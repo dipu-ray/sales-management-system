@@ -15,6 +15,10 @@ namespace SalesManagement.Model.Entities
         [Range(typeof(decimal), "0.01", "9999999999999999")]
         public decimal TotalReturnAmount { get; set; }
 
+        // Amount adjusted against supplier's outstanding due
+        [Range(typeof(decimal), "0", "9999999999999999")]
+        public decimal DueAdjustedAmount { get; set; } = 0;
+
         // 1 = Refund
         // 2 = Supplier Credit / Advance
         [Range(1, 2)]

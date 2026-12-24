@@ -180,6 +180,10 @@ namespace SalesManagement.API.Controllers
 
                 return Ok("Supplier updated successfully.");
             }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(ex.Message);
+            }
             catch (DbUpdateException)
             {
                 return BadRequest("Unable to update supplier.");

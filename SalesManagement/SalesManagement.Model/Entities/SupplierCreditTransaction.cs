@@ -16,14 +16,20 @@ namespace SalesManagement.Model.Entities
         [Range(typeof(decimal), "0.01", "9999999999999999")]
         public decimal Amount { get; set; }
 
-        // TransactionType mapping will be verified from SupplierService
-        [Range(1, 2)]
+        // 1 = Purchase Payable Created
+        // 2 = Supplier Payment
+        // 3 = Purchase Payable Reversed
+        // 4 = Supplier Refund Received
+        // 5 = Supplier Advance Created
+        [Range(1, 5)]
         public int TransactionType { get; set; }
 
-        public DateTime TransactionDate { get; set; } = DateTime.UtcNow;
+        public DateTime TransactionDate { get; set; }
+            = DateTime.UtcNow;
 
         [Required]
         [StringLength(500)]
-        public string Description { get; set; } = string.Empty;
+        public string Description { get; set; }
+            = string.Empty;
     }
 }

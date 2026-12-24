@@ -16,6 +16,10 @@ namespace SalesManagement.DAL.Repositories
         {
             return await _context.Purchases
                 .AsNoTracking()
+                .Include(p => p.Supplier)
+                .Include(p => p.PurchaseDetails)
+                    .ThenInclude(pd => pd.Product)
+                .OrderByDescending(p => p.PurchaseDate)
                 .ToListAsync();
         }
 
@@ -23,6 +27,9 @@ namespace SalesManagement.DAL.Repositories
         {
             return await _context.Purchases
                 .AsNoTracking()
+                .Include(p => p.Supplier)
+                .Include(p => p.PurchaseDetails)
+                    .ThenInclude(pd => pd.Product)
                 .FirstOrDefaultAsync(p => p.Id == id);
         }
     }

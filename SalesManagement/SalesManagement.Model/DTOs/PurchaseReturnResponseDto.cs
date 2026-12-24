@@ -17,6 +17,13 @@ namespace SalesManagement.Model.DTOs
 
         public decimal TotalReturnAmount { get; set; }
 
+        // Amount adjusted against supplier's outstanding due
+        public decimal DueAdjustedAmount { get; set; }
+
+        // Remaining amount after adjusting supplier due
+        public decimal RemainingSettlementAmount =>
+            TotalReturnAmount - DueAdjustedAmount;
+
         // 1 = Refund
         // 2 = Supplier Credit / Advance
         public int SettlementType { get; set; }

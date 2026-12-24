@@ -658,10 +658,7 @@ namespace SalesManagement.BLL.Services
                         "Invalid product condition. Use 1 for Normal or 2 for Damaged.");
             }
 
-            // =====================================
             // Validate Duplicate Purchase Details
-            // =====================================
-
             var duplicateItems = request.Items
                 .GroupBy(i => i.PurchaseDetailId)
                 .Where(g => g.Select(x => x.Condition)
@@ -675,10 +672,7 @@ namespace SalesManagement.BLL.Services
                     "The same purchase detail cannot have multiple product conditions in one return request.");
             }
 
-            // =====================================
             // Group Duplicate Purchase Detail IDs
-            // =====================================
-
             var requestedItems = request.Items
                 .GroupBy(i => i.PurchaseDetailId)
                 .Select(g => new
@@ -814,12 +808,34 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // 1. Create Purchase Return
+                // =====================================
+                // 1. Calculate Supplier Due Adjustment
+                // =====================================
+
+                var supplierLedger = await _supplierService.GetLedgerAsync(
+                    purchase.SupplierId);
+
+                if (supplierLedger == null)
+                    throw new ArgumentException(
+                        "Supplier ledger not found.");
+
+                var dueAdjustedAmount = Math.Min(
+                    totalReturnAmount,
+                    Math.Max(0, supplierLedger.ClosingPayable));
+
+                var remainingSettlementAmount =
+                    totalReturnAmount - dueAdjustedAmount;
+
+                // =====================================
+                // 2. Create Purchase Return
+                // =====================================
+
                 var purchaseReturn = new PurchaseReturn
                 {
                     PurchaseId = purchase.Id,
                     ReturnDate = returnDate,
                     TotalReturnAmount = totalReturnAmount,
+                    DueAdjustedAmount = dueAdjustedAmount,
                     SettlementType = request.SettlementType,
                     ReturnReason = request.ReturnReason.Trim(),
                     Notes = request.Notes?.Trim()
@@ -829,7 +845,10 @@ namespace SalesManagement.BLL.Services
 
                 await _context.SaveChangesAsync();
 
-                // 2. Create Return Details
+                // =====================================
+                // 3. Create Return Details
+                // =====================================
+
                 foreach (var item in requestedItems)
                 {
                     var detail = detailDictionary[item.PurchaseDetailId];
@@ -849,7 +868,10 @@ namespace SalesManagement.BLL.Services
                         returnDetail);
                 }
 
-                // 3. Reduce Product Stock
+                // =====================================
+                // 4. Reduce Product Stock
+                // =====================================
+
                 foreach (var item in requestedItems)
                 {
                     var detail = detailDictionary[item.PurchaseDetailId];
@@ -880,31 +902,40 @@ namespace SalesManagement.BLL.Services
                         inventoryTransaction);
                 }
 
-                // 4. Record Supplier Refund or Advance
-                var supplierTransaction =
-                    new SupplierCreditTransaction
-                    {
-                        SupplierId = purchase.SupplierId,
-                        PurchaseId = purchase.Id,
-                        Amount = totalReturnAmount,
+                // =====================================
+                // 5. Record Remaining Refund / Advance
+                // =====================================
 
-                        // 4 = Supplier Refund Received
-                        // 5 = Supplier Advance Created
-                        TransactionType =
-                            request.SettlementType == 1 ? 4 : 5,
+                if (remainingSettlementAmount > 0)
+                {
+                    var supplierTransaction =
+                        new SupplierCreditTransaction
+                        {
+                            SupplierId = purchase.SupplierId,
+                            PurchaseId = purchase.Id,
+                            Amount = remainingSettlementAmount,
 
-                        TransactionDate = DateTime.UtcNow,
+                            // 4 = Supplier Refund Received
+                            // 5 = Supplier Advance Created
+                            TransactionType =
+                                request.SettlementType == 1 ? 4 : 5,
 
-                        Description =
-                            request.SettlementType == 1
-                            ? $"Refund received for purchase return #{purchase.InvoiceNumber}"
-                            : $"Supplier advance created from purchase return #{purchase.InvoiceNumber}"
-                    };
+                            TransactionDate = DateTime.UtcNow,
 
-                await _context.SupplierCreditTransactions.AddAsync(
-                    supplierTransaction);
+                            Description =
+                                request.SettlementType == 1
+                                ? $"Refund received for purchase return #{purchase.InvoiceNumber}"
+                                : $"Supplier advance created from purchase return #{purchase.InvoiceNumber}"
+                        };
 
-                // 5. Save and Commit
+                    await _context.SupplierCreditTransactions.AddAsync(
+                        supplierTransaction);
+                }
+
+                // =====================================
+                // 6. Save and Commit
+                // =====================================
+
                 await _context.SaveChangesAsync();
 
                 await transaction.CommitAsync();
@@ -970,6 +1001,7 @@ namespace SalesManagement.BLL.Services
                 SupplierName = purchaseInfo.SupplierName,
                 ReturnDate = purchaseReturn.ReturnDate,
                 TotalReturnAmount = purchaseReturn.TotalReturnAmount,
+                DueAdjustedAmount = purchaseReturn.DueAdjustedAmount,
                 SettlementType = purchaseReturn.SettlementType,
                 ReturnReason = purchaseReturn.ReturnReason,
                 Notes = purchaseReturn.Notes,

@@ -14,8 +14,6 @@ namespace SalesManagement.BLL.Services
 
         Task<SaleResponseDto?> GetDetailsByIdAsync(int id);
 
-        Task AddAsync(Sale sale);
-
         Task AddWithDetailsAsync(Sale sale, List<SaleDetails> saleDetails);
 
         Task UpdateAsync(Sale sale);

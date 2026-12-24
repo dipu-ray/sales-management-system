@@ -333,6 +333,10 @@ namespace SalesManagement.DAL.Data
 
                 entity.Property(pr => pr.Notes)
                     .HasMaxLength(500);
+
+                modelBuilder.Entity<PurchaseReturn>()
+    .Property(pr => pr.DueAdjustedAmount)
+    .HasPrecision(18, 2);
             });
 
 
