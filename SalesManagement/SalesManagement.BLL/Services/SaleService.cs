@@ -354,6 +354,10 @@ namespace SalesManagement.BLL.Services
                     return false;
                 }
 
+                // Refresh tracked entity with the latest database values.
+                // The SQL update lock is already held by this transaction.
+                await _context.Entry(sale).ReloadAsync();
+
                 if (sale.Status != 1)
                     throw new InvalidOperationException(
                         "Payment cannot be added to an inactive sale.");
@@ -447,42 +451,60 @@ namespace SalesManagement.BLL.Services
         }
 
         // DELETE SALE, RESTORE STOCK AND CREATE INVENTORY LEDGER
+        // Uses SQL Server locking to prevent concurrent payment/deletion.
         public async Task DeleteAsync(int id)
         {
             if (id <= 0)
                 throw new InvalidOperationException(
                     "Invalid sale ID.");
 
-            var sale = await _context.Sales
-                .FirstOrDefaultAsync(s => s.Id == id);
-
-            if (sale == null)
-                return;
-
-            // Only active sales without financial history can be deleted
-            if (sale.Status != 1)
-                throw new InvalidOperationException(
-                    "Cancelled or returned sales cannot be deleted.");
-
-            var hasPayments = await _context.SalePayments
-                .AnyAsync(p => p.SaleId == id);
-
-            if (hasPayments || sale.PaidAmount > 0)
-                throw new InvalidOperationException(
-                    "This sale cannot be deleted because payment history exists.");
-
-            var hasReturns = await _context.SaleReturns
-                .AnyAsync(r => r.SaleId == id);
-
-            if (hasReturns)
-                throw new InvalidOperationException(
-                    "This sale cannot be deleted because return history exists.");
-
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
+                // Acquire update lock on the Sale row.
+                // AddPaymentAsync uses the same locking strategy.
+                var sale = await _context.Sales
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {id}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (sale == null)
+                {
+                    await transaction.RollbackAsync();
+                    return;
+                }
+
+                // Refresh tracked entity with the latest database values.
+                // The SQL update lock is already held by this transaction.
+                await _context.Entry(sale).ReloadAsync();
+
+                // Only active sales can be deleted.
+                if (sale.Status != 1)
+                    throw new InvalidOperationException(
+                        "Cancelled or returned sales cannot be deleted.");
+
+                // Check payment history while holding the Sale row lock.
+                var hasPayments = await _context.SalePayments
+                    .AnyAsync(p => p.SaleId == id);
+
+                if (hasPayments || sale.PaidAmount > 0)
+                    throw new InvalidOperationException(
+                        "This sale cannot be deleted because payment history exists.");
+
+                // Check return history inside the transaction.
+                var hasReturns = await _context.SaleReturns
+                    .AnyAsync(r => r.SaleId == id);
+
+                if (hasReturns)
+                    throw new InvalidOperationException(
+                        "This sale cannot be deleted because return history exists.");
+
                 var saleDetails = await _context.SaleDetails
                     .Where(sd => sd.SaleId == id)
                     .ToListAsync();
@@ -496,12 +518,12 @@ namespace SalesManagement.BLL.Services
                     .Where(p => productIds.Contains(p.Id))
                     .ToDictionaryAsync(p => p.Id);
 
-                // Group sale details by product
+                // Group sale details by product.
                 var groupedItems = saleDetails
                     .GroupBy(sd => sd.ProductId)
                     .ToList();
 
-                // Restore stock and create cancellation ledger transactions
+                // Restore stock and create cancellation ledger transactions.
                 foreach (var group in groupedItems)
                 {
                     var productId = group.Key;

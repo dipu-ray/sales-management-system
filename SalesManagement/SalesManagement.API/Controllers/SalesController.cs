@@ -101,8 +101,6 @@ namespace SalesManagement.API.Controllers
                 Notes = request.Notes
             };
 
-            // SaleService uses actual database SellingPrice.
-            // Client-submitted UnitPrice is not trusted.
             var saleDetails = request.Items.Select(item =>
                 new SaleDetails
                 {
@@ -149,6 +147,76 @@ namespace SalesManagement.API.Controllers
                 return Conflict(new
                 {
                     message = "Sale could not be saved because of a database constraint conflict."
+                });
+            }
+        }
+
+        // PUT: api/Sales/5/notes
+        // Only Notes can be updated.
+        [HttpPut("{id}/notes")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public async Task<IActionResult> UpdateNotes(
+            int id,
+            UpdateSaleNotesRequestDto request)
+        {
+            if (id <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid sale ID."
+                });
+            }
+
+            var existingSale = await _saleService.GetByIdAsync(id);
+
+            if (existingSale == null)
+            {
+                return NotFound(new
+                {
+                    message = "Sale not found."
+                });
+            }
+
+            var sale = new Sale
+            {
+                Id = id,
+                InvoiceNumber = existingSale.InvoiceNumber,
+                CustomerId = existingSale.CustomerId,
+                SaleDate = existingSale.SaleDate,
+                TotalAmount = existingSale.TotalAmount,
+                Discount = existingSale.Discount,
+                NetAmount = existingSale.NetAmount,
+                Notes = request.Notes
+            };
+
+            try
+            {
+                await _saleService.UpdateAsync(sale);
+
+                var updatedSale =
+                    await _saleService.GetDetailsByIdAsync(id);
+
+                return Ok(new
+                {
+                    message = "Sale notes updated successfully.",
+                    sale = updatedSale
+                });
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Conflict(new
+                {
+                    message = ex.Message
+                });
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new
+                {
+                    message = "Sale notes could not be updated because of a database conflict."
                 });
             }
         }
