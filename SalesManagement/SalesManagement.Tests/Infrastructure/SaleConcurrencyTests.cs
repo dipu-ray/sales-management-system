@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using SalesManagement.DAL.Data;
+using SalesManagement.Model.Entities;
 using SalesManagement.Tests.Infrastructure;
 using Xunit;
 
@@ -15,22 +16,18 @@ public class SaleConcurrencyTests : IntegrationTestBase
     [Fact]
     public async Task Payment_And_Delete_Concurrent_Only_One_Should_Succeed()
     {
-        // Arrange: Create test customer.
         var customerId =
             await IntegrationTestData.CreateCustomerAsync(Factory);
 
-        // Arrange: Create test product.
         var productId =
             await IntegrationTestData.CreateProductAsync(Factory);
 
-        // Arrange: Create test sale.
         var saleId =
             await IntegrationTestData.CreateSaleAsync(
                 Factory,
                 customerId,
                 productId);
 
-        // Act: Send Payment and Delete requests concurrently.
         var paymentTask = Client.PostAsJsonAsync(
             $"/api/Sales/{saleId}/payment",
             new
@@ -50,7 +47,6 @@ public class SaleConcurrencyTests : IntegrationTestBase
         var paymentResponse = responses[0];
         var deleteResponse = responses[1];
 
-        // Assert: Both operations must not succeed.
         var paymentSucceeded =
             paymentResponse.StatusCode == HttpStatusCode.OK;
 
@@ -61,9 +57,6 @@ public class SaleConcurrencyTests : IntegrationTestBase
             paymentSucceeded && deleteSucceeded,
             "Payment and Delete must not both succeed.");
 
-        // Expected outcomes:
-        // 1. Payment succeeds, Delete returns Conflict.
-        // 2. Delete succeeds, Payment returns NotFound.
         var validOutcome =
             (paymentResponse.StatusCode == HttpStatusCode.OK &&
              deleteResponse.StatusCode == HttpStatusCode.Conflict)
@@ -81,26 +74,18 @@ public class SaleConcurrencyTests : IntegrationTestBase
     [Fact]
     public async Task Two_Concurrent_Payments_Should_Not_Exceed_Sale_Due()
     {
-        // Arrange: Create test customer.
         var customerId =
             await IntegrationTestData.CreateCustomerAsync(Factory);
 
-        // Arrange: Create test product.
         var productId =
             await IntegrationTestData.CreateProductAsync(Factory);
 
-        // Arrange: Create test sale.
         var saleId =
             await IntegrationTestData.CreateSaleAsync(
                 Factory,
                 customerId,
                 productId);
 
-        // Sale total = 2 x 500 = 1000.
-        // Payment requests = 700 and 500.
-        // Combined payment = 1200, which exceeds the sale total.
-
-        // Act: Send both payment requests concurrently.
         var payment1Task = Client.PostAsJsonAsync(
             $"/api/Sales/{saleId}/payment",
             new
@@ -123,7 +108,6 @@ public class SaleConcurrencyTests : IntegrationTestBase
             payment1Task,
             payment2Task);
 
-        // Assert: Exactly one payment should succeed.
         var successCount = responses.Count(
             response => response.StatusCode == HttpStatusCode.OK);
 
@@ -133,7 +117,6 @@ public class SaleConcurrencyTests : IntegrationTestBase
         Assert.Equal(1, successCount);
         Assert.Equal(1, failureCount);
 
-        // Verify final payment and due amounts from database.
         using var scope = Factory.Services.CreateScope();
 
         var dbContext = scope.ServiceProvider
@@ -145,23 +128,158 @@ public class SaleConcurrencyTests : IntegrationTestBase
 
         Assert.NotNull(sale);
 
-        // Either 700 or 500 can win the database lock.
         Assert.Contains(
             sale.PaidAmount,
             new[] { 700m, 500m });
 
-        // Due amount must never be negative.
         var dueAmount = sale.NetAmount - sale.PaidAmount;
 
         Assert.True(
             dueAmount >= 0,
             $"Sale due cannot be negative. Actual due: {dueAmount}");
 
-        // Verify that the successful payment is correctly recorded.
         Assert.Equal(
             sale.PaidAmount,
             await dbContext.SalePayments
                 .Where(p => p.SaleId == saleId)
                 .SumAsync(p => p.Amount));
+    }
+
+    // Test 3: Concurrent sales must not oversell product stock.
+    [Fact]
+    public async Task Two_Concurrent_Sales_Should_Not_Oversell_Stock()
+    {
+        // Arrange: Create test customer and product.
+        var customerId =
+            await IntegrationTestData.CreateCustomerAsync(Factory);
+
+        var productId =
+            await IntegrationTestData.CreateProductAsync(Factory);
+
+        // Set product stock to exactly 10.
+        using (var scope = Factory.Services.CreateScope())
+        {
+            var dbContext = scope.ServiceProvider
+                .GetRequiredService<ApplicationDbContext>();
+
+            var product = await dbContext.Products
+                .FirstAsync(p => p.Id == productId);
+
+            product.StockQuantity = 10;
+
+            await dbContext.SaveChangesAsync();
+        }
+
+        var invoiceA = $"IT-STOCK-A-{Guid.NewGuid():N}";
+        var invoiceB = $"IT-STOCK-B-{Guid.NewGuid():N}";
+
+        // Act: Two sales request 7 and 6 units concurrently.
+        var saleATask = Client.PostAsJsonAsync(
+            "/api/Sales",
+            new
+            {
+                invoiceNumber = invoiceA,
+                customerId,
+                discount = 0,
+                notes = "Concurrent stock test A",
+                items = new[]
+                {
+                    new
+                    {
+                        productId,
+                        quantity = 7,
+                        unitPrice = 500
+                    }
+                }
+            });
+
+        var saleBTask = Client.PostAsJsonAsync(
+            "/api/Sales",
+            new
+            {
+                invoiceNumber = invoiceB,
+                customerId,
+                discount = 0,
+                notes = "Concurrent stock test B",
+                items = new[]
+                {
+                    new
+                    {
+                        productId,
+                        quantity = 6,
+                        unitPrice = 500
+                    }
+                }
+            });
+
+        var responses = await Task.WhenAll(
+            saleATask,
+            saleBTask);
+
+        // Assert: Exactly one sale should succeed.
+        var successCount = responses.Count(
+            r => r.StatusCode == HttpStatusCode.Created);
+
+        var failureCount = responses.Count(
+            r => r.StatusCode == HttpStatusCode.BadRequest);
+
+        Assert.Equal(1, successCount);
+        Assert.Equal(1, failureCount);
+
+        // Identify which sale succeeded.
+        var successfulIndex = Array.FindIndex(
+            responses,
+            r => r.StatusCode == HttpStatusCode.Created);
+
+        Assert.NotEqual(-1, successfulIndex);
+
+        var expectedQuantity =
+            successfulIndex == 0 ? 7m : 6m;
+
+        var expectedStock =
+            10m - expectedQuantity;
+
+        // Verify final database stock and ledger.
+        using var verifyScope =
+            Factory.Services.CreateScope();
+
+        var verifyDb = verifyScope.ServiceProvider
+            .GetRequiredService<ApplicationDbContext>();
+
+        var finalProduct = await verifyDb.Products
+            .AsNoTracking()
+            .FirstAsync(p => p.Id == productId);
+
+        Assert.Equal(
+            expectedStock,
+            finalProduct.StockQuantity);
+
+        var salesCount = await verifyDb.Sales
+            .CountAsync(s =>
+                s.InvoiceNumber == invoiceA ||
+                s.InvoiceNumber == invoiceB);
+
+        Assert.Equal(1, salesCount);
+
+        // Exactly one Sale inventory transaction is expected.
+        var saleTransactions = await verifyDb.InventoryTransactions
+            .Where(t =>
+                t.ProductId == productId &&
+                t.TransactionType == InventoryTransactionType.Sale)
+            .ToListAsync();
+
+        Assert.Single(saleTransactions);
+
+        Assert.Equal(
+            -expectedQuantity,
+            saleTransactions[0].QuantityChange);
+
+        Assert.Equal(
+            10m,
+            saleTransactions[0].PreviousStock);
+
+        Assert.Equal(
+            expectedStock,
+            saleTransactions[0].NewStock);
     }
 }

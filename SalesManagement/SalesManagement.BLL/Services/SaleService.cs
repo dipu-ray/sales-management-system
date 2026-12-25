@@ -179,7 +179,8 @@ namespace SalesManagement.BLL.Services
                     $"Customer ID {sale.CustomerId} not found.");
 
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
@@ -192,9 +193,26 @@ namespace SalesManagement.BLL.Services
                     throw new InvalidOperationException(
                         "Invalid product ID.");
 
-                var products = await _context.Products
-                    .Where(p => productIds.Contains(p.Id))
-                    .ToDictionaryAsync(p => p.Id);
+                // Load products with SQL Server row locks.
+                // Acquire locks in ascending Product ID order
+                // to reduce the risk of deadlocks.
+                var products = new Dictionary<int, Product>();
+
+                foreach (var productId in productIds.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product != null)
+                    {
+                        products.Add(product.Id, product);
+                    }
+                }
 
                 foreach (var detail in saleDetails)
                 {
