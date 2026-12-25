@@ -4,6 +4,7 @@ using SalesManagement.DAL.Data;
 using SalesManagement.DAL.Repositories;
 using SalesManagement.Model.Entities;
 using SalesManagement.Model.DTOs;
+using System.Data;
 
 namespace SalesManagement.BLL.Services
 {
@@ -30,8 +31,12 @@ namespace SalesManagement.BLL.Services
         }
 
         // Get Inventory Transactions By Product
-        public async Task<IEnumerable<InventoryTransactionResponseDto>> GetByProductIdAsync(int productId)
+        public async Task<IEnumerable<InventoryTransactionResponseDto>> GetByProductIdAsync(
+            int productId)
         {
+            if (productId <= 0)
+                throw new ArgumentException("Invalid product ID.");
+
             var product = await _unitOfWork.Products.GetByIdAsync(productId);
 
             if (product == null)
@@ -44,60 +49,79 @@ namespace SalesManagement.BLL.Services
         }
 
         // Stock In
-        public async Task StockInAsync(int productId, decimal quantity, string? remarks)
+        public async Task StockInAsync(
+            int productId,
+            decimal quantity,
+            string? remarks)
         {
             if (quantity <= 0)
-                throw new ArgumentException("Quantity must be greater than zero.");
+                throw new ArgumentException(
+                    "Quantity must be greater than zero.");
+
+            ValidateRemarks(remarks);
 
             await UpdateStockAsync(
                 productId,
                 quantity,
+                null,
                 InventoryTransactionType.StockIn,
                 remarks);
         }
 
         // Stock Out
-        public async Task StockOutAsync(int productId, decimal quantity, string? remarks)
+        public async Task StockOutAsync(
+            int productId,
+            decimal quantity,
+            string? remarks)
         {
             if (quantity <= 0)
-                throw new ArgumentException("Quantity must be greater than zero.");
+                throw new ArgumentException(
+                    "Quantity must be greater than zero.");
+
+            ValidateRemarks(remarks);
 
             await UpdateStockAsync(
                 productId,
                 -quantity,
+                null,
                 InventoryTransactionType.StockOut,
                 remarks);
         }
 
         // Stock Adjustment
-        public async Task AdjustStockAsync(int productId, decimal newStock, string? remarks)
+        public async Task AdjustStockAsync(
+            int productId,
+            decimal newStock,
+            string? remarks)
         {
             if (newStock < 0)
-                throw new ArgumentException("Stock cannot be negative.");
+                throw new ArgumentException(
+                    "Stock cannot be negative.");
 
-            var product = await _unitOfWork.Products.GetByIdAsync(productId);
+            ValidateRemarks(remarks);
 
-            if (product == null)
-                throw new KeyNotFoundException("Product not found.");
-
-            var previousStock = product.StockQuantity;
-            var quantityChange = newStock - previousStock;
-
+            // Current stock will be read only after acquiring the row lock.
             await UpdateStockAsync(
                 productId,
-                quantityChange,
+                null,
+                newStock,
                 InventoryTransactionType.Adjustment,
                 remarks);
         }
 
         // Get Low Stock Products
-        public async Task<IEnumerable<Product>> GetLowStockProductsAsync(decimal threshold)
+        public async Task<IEnumerable<Product>> GetLowStockProductsAsync(
+            decimal threshold)
         {
             if (threshold < 0)
-                throw new ArgumentException("Threshold cannot be negative.");
+                throw new ArgumentException(
+                    "Threshold cannot be negative.");
 
             return await _context.Products
-                .Where(p => p.IsActive && p.StockQuantity <= threshold)
+                .AsNoTracking()
+                .Where(p =>
+                    p.IsActive &&
+                    p.StockQuantity <= threshold)
                 .OrderBy(p => p.StockQuantity)
                 .ToListAsync();
         }
@@ -108,12 +132,17 @@ namespace SalesManagement.BLL.Services
             DateTime fromDate,
             DateTime toDate)
         {
-            // Validate Date Range
+            if (productId <= 0)
+                throw new ArgumentException("Invalid product ID.");
+
             if (fromDate.Date > toDate.Date)
                 throw new ArgumentException(
                     "From date cannot be greater than To date.");
 
-            // Check Product
+            if (toDate.Date == DateTime.MaxValue.Date)
+                throw new ArgumentException(
+                    "To date is outside the supported range.");
+
             var product = await _unitOfWork.Products.GetByIdAsync(productId);
 
             if (product == null)
@@ -122,26 +151,27 @@ namespace SalesManagement.BLL.Services
             var startDate = fromDate.Date;
             var endDateExclusive = toDate.Date.AddDays(1);
 
-            // Get transactions before selected date range
-            var previousTransactions = await _context.InventoryTransactions
-                .Where(x =>
-                    x.ProductId == productId &&
-                    x.TransactionDate < startDate)
-                .OrderByDescending(x => x.TransactionDate)
-                .ThenByDescending(x => x.Id)
-                .ToListAsync();
+            var previousTransactions =
+                await _context.InventoryTransactions
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.ProductId == productId &&
+                        x.TransactionDate < startDate)
+                    .OrderByDescending(x => x.TransactionDate)
+                    .ThenByDescending(x => x.Id)
+                    .ToListAsync();
 
-            // Get transactions within selected date range
-            var transactions = await _context.InventoryTransactions
-                .Where(x =>
-                    x.ProductId == productId &&
-                    x.TransactionDate >= startDate &&
-                    x.TransactionDate < endDateExclusive)
-                .OrderByDescending(x => x.TransactionDate)
-                .ThenByDescending(x => x.Id)
-                .ToListAsync();
+            var transactions =
+                await _context.InventoryTransactions
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.ProductId == productId &&
+                        x.TransactionDate >= startDate &&
+                        x.TransactionDate < endDateExclusive)
+                    .OrderByDescending(x => x.TransactionDate)
+                    .ThenByDescending(x => x.Id)
+                    .ToListAsync();
 
-            // Calculate Opening Stock
             decimal openingStock;
 
             if (previousTransactions.Any())
@@ -158,33 +188,26 @@ namespace SalesManagement.BLL.Services
             }
             else
             {
-                // Fallback when no historical transaction exists
                 openingStock = product.StockQuantity;
             }
 
-            // Calculate Stock In
-            // Includes normal Stock In and Sale Cancellation
             var totalStockIn = transactions
                 .Where(x =>
                     x.TransactionType == InventoryTransactionType.StockIn ||
                     x.TransactionType == InventoryTransactionType.SaleCancellation)
                 .Sum(x => x.QuantityChange);
 
-            // Calculate Stock Out
-            // Includes normal Stock Out and Sale
             var totalStockOut = transactions
                 .Where(x =>
                     x.TransactionType == InventoryTransactionType.StockOut ||
                     x.TransactionType == InventoryTransactionType.Sale)
                 .Sum(x => Math.Abs(x.QuantityChange));
 
-            // Calculate Net Adjustment
             var totalAdjustment = transactions
                 .Where(x =>
                     x.TransactionType == InventoryTransactionType.Adjustment)
                 .Sum(x => x.QuantityChange);
 
-            // Calculate Closing Stock
             var closingStock = transactions.Any()
                 ? transactions.First().NewStock
                 : openingStock;
@@ -194,10 +217,8 @@ namespace SalesManagement.BLL.Services
                 ProductId = product.Id,
                 ProductName = product.Name,
                 ProductCode = product.ProductCode,
-
                 FromDate = startDate,
                 ToDate = toDate.Date,
-
                 OpeningStock = openingStock,
                 TotalStockIn = totalStockIn,
                 TotalStockOut = totalStockOut,
@@ -225,28 +246,63 @@ namespace SalesManagement.BLL.Services
             };
         }
 
+        // Validate Remarks
+        private static void ValidateRemarks(string? remarks)
+        {
+            if (remarks?.Length > 500)
+                throw new ArgumentException(
+                    "Remarks cannot exceed 500 characters.");
+        }
+
         // Update Product Stock And Save Transaction
         private async Task UpdateStockAsync(
             int productId,
-            decimal quantityChange,
+            decimal? quantityChange,
+            decimal? targetStock,
             InventoryTransactionType transactionType,
             string? remarks)
         {
+            if (productId <= 0)
+                throw new ArgumentException("Invalid product ID.");
+
             await using var dbTransaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    IsolationLevel.ReadCommitted);
 
             try
             {
-                var product = await _unitOfWork.Products.GetByIdAsync(productId);
+                // Acquire SQL Server Product Row Lock.
+                var product = await _context.Products
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {productId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
 
                 if (product == null)
                     throw new KeyNotFoundException("Product not found.");
 
+                // Read current stock only after acquiring the lock.
                 var previousStock = product.StockQuantity;
-                var newStock = previousStock + quantityChange;
+
+                decimal newStock;
+                decimal actualQuantityChange;
+
+                if (transactionType == InventoryTransactionType.Adjustment)
+                {
+                    newStock = targetStock!.Value;
+                    actualQuantityChange = newStock - previousStock;
+                }
+                else
+                {
+                    actualQuantityChange = quantityChange!.Value;
+                    newStock = previousStock + actualQuantityChange;
+                }
 
                 if (newStock < 0)
-                    throw new InvalidOperationException("Insufficient stock.");
+                    throw new InvalidOperationException(
+                        "Insufficient stock.");
 
                 product.StockQuantity = newStock;
 
@@ -254,14 +310,15 @@ namespace SalesManagement.BLL.Services
                 {
                     ProductId = productId,
                     TransactionType = transactionType,
-                    QuantityChange = quantityChange,
+                    QuantityChange = actualQuantityChange,
                     PreviousStock = previousStock,
                     NewStock = newStock,
-                    Remarks = remarks,
+                    Remarks = remarks?.Trim(),
                     TransactionDate = DateTime.UtcNow
                 };
 
-                await _unitOfWork.Inventory.AddAsync(inventoryTransaction);
+                await _unitOfWork.Inventory.AddAsync(
+                    inventoryTransaction);
 
                 await _unitOfWork.SaveAsync();
 
