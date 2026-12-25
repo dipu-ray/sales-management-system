@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using SalesManagement.BLL.Services;
-using SalesManagement.Model.Entities;
 
 namespace SalesManagement.API.Controllers
 {
@@ -10,22 +9,31 @@ namespace SalesManagement.API.Controllers
     {
         private readonly ISaleDetailsService _saleDetailsService;
 
-        public SaleDetailsController(ISaleDetailsService saleDetailsService)
+        public SaleDetailsController(
+            ISaleDetailsService saleDetailsService)
         {
             _saleDetailsService = saleDetailsService;
         }
 
+        // GET: api/SaleDetails
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var details = await _saleDetailsService.GetAllAsync();
+
             return Ok(details);
         }
 
-        // Get details by Sale ID
-        [HttpGet("sale/{saleId}")]
+        // GET: api/SaleDetails/sale/5
+        [HttpGet("sale/{saleId:int}")]
         public async Task<IActionResult> GetBySaleId(int saleId)
         {
+            if (saleId <= 0)
+                return BadRequest(new
+                {
+                    message = "Invalid sale ID."
+                });
+
             var details = await _saleDetailsService.GetAllAsync();
 
             var saleDetails = details
@@ -35,49 +43,25 @@ namespace SalesManagement.API.Controllers
             return Ok(saleDetails);
         }
 
-        [HttpGet("{id}")]
+        // GET: api/SaleDetails/5
+        [HttpGet("{id:int}")]
         public async Task<IActionResult> GetById(int id)
         {
+            if (id <= 0)
+                return BadRequest(new
+                {
+                    message = "Invalid sale detail ID."
+                });
+
             var detail = await _saleDetailsService.GetByIdAsync(id);
 
             if (detail == null)
-                return NotFound();
+                return NotFound(new
+                {
+                    message = "Sale details not found."
+                });
 
             return Ok(detail);
-        }
-
-        [HttpPost]
-        public async Task<IActionResult> Create(SaleDetails saleDetails)
-        {
-            await _saleDetailsService.AddAsync(saleDetails);
-            return Ok(saleDetails);
-        }
-
-        [HttpPut("{id}")]
-        public async Task<IActionResult> Update(int id, SaleDetails saleDetails)
-        {
-            if (id != saleDetails.Id)
-                return BadRequest();
-
-            var existingDetails = await _saleDetailsService.GetByIdAsync(id);
-
-            if (existingDetails == null)
-                return NotFound();
-
-            await _saleDetailsService.UpdateAsync(saleDetails);
-            return Ok(saleDetails);
-        }
-
-        [HttpDelete("{id}")]
-        public async Task<IActionResult> Delete(int id)
-        {
-            var detail = await _saleDetailsService.GetByIdAsync(id);
-
-            if (detail == null)
-                return NotFound();
-
-            await _saleDetailsService.DeleteAsync(id);
-            return Ok("Sale details deleted successfully.");
         }
     }
 }
