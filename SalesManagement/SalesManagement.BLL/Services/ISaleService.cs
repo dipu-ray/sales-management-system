@@ -14,7 +14,9 @@ namespace SalesManagement.BLL.Services
 
         Task<SaleResponseDto?> GetDetailsByIdAsync(int id);
 
-        Task AddWithDetailsAsync(Sale sale, List<SaleDetails> saleDetails);
+        Task AddWithDetailsAsync(
+            Sale sale,
+            List<SaleDetails> saleDetails);
 
         Task UpdateAsync(Sale sale);
 
@@ -24,5 +26,17 @@ namespace SalesManagement.BLL.Services
         Task<bool> AddPaymentAsync(
             int saleId,
             CreateSalePaymentRequestDto request);
+
+        // Create Sale Return
+        Task<SaleReturnResponseDto> CreateReturnAsync(
+            CreateSaleReturnRequestDto request);
+
+        // Get All Returns of a Sale
+        Task<IEnumerable<SaleReturnResponseDto>> GetReturnsBySaleIdAsync(
+            int saleId);
+
+        // Get Return Details by Return ID
+        Task<SaleReturnResponseDto?> GetReturnByIdAsync(
+            int returnId);
     }
 }

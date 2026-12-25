@@ -60,6 +60,30 @@ namespace SalesManagement.BLL.Services
 
             var saleIds = sales.Select(s => s.Id).ToList();
 
+            // Get due adjustments from Sale Returns.
+            var dueAdjustments = await (
+                from credit in _context.CustomerCreditTransactions.AsNoTracking()
+                join saleReturn in _context.SaleReturns.AsNoTracking()
+                    on credit.SaleReturnId equals (int?)saleReturn.Id
+                where saleIds.Contains(saleReturn.SaleId)
+                      && credit.TransactionType == 1
+                group credit by saleReturn.SaleId into g
+                select new
+                {
+                    SaleId = g.Key,
+                    DueAdjustedAmount = g.Sum(x => x.Amount)
+                }
+            ).ToDictionaryAsync(
+                x => x.SaleId,
+                x => x.DueAdjustedAmount);
+
+            // Assign due adjustments to each Sale.
+            foreach (var sale in sales)
+            {
+                sale.DueAdjustedAmount =
+                    dueAdjustments.GetValueOrDefault(sale.Id);
+            }
+
             var items = await (
                 from detail in _context.SaleDetails.AsNoTracking()
                 join product in _context.Products.AsNoTracking()
@@ -120,6 +144,16 @@ namespace SalesManagement.BLL.Services
 
             if (sale == null)
                 return null;
+
+            // Get total due adjustment for this Sale.
+            sale.DueAdjustedAmount = await (
+                from credit in _context.CustomerCreditTransactions.AsNoTracking()
+                join saleReturn in _context.SaleReturns.AsNoTracking()
+                    on credit.SaleReturnId equals (int?)saleReturn.Id
+                where saleReturn.SaleId == id
+                      && credit.TransactionType == 1
+                select credit.Amount
+            ).SumAsync();
 
             sale.Items = await (
                 from detail in _context.SaleDetails.AsNoTracking()
@@ -193,9 +227,6 @@ namespace SalesManagement.BLL.Services
                     throw new InvalidOperationException(
                         "Invalid product ID.");
 
-                // Load products with SQL Server row locks.
-                // Acquire locks in ascending Product ID order
-                // to reduce the risk of deadlocks.
                 var products = new Dictionary<int, Product>();
 
                 foreach (var productId in productIds.OrderBy(id => id))
@@ -209,9 +240,7 @@ namespace SalesManagement.BLL.Services
                         .FirstOrDefaultAsync();
 
                     if (product != null)
-                    {
                         products.Add(product.Id, product);
-                    }
                 }
 
                 foreach (var detail in saleDetails)
@@ -247,7 +276,6 @@ namespace SalesManagement.BLL.Services
                             $"Requested: {totalQuantity}.");
                 }
 
-                // Always use selling price from database
                 foreach (var detail in saleDetails)
                 {
                     var product = products[detail.ProductId];
@@ -270,12 +298,10 @@ namespace SalesManagement.BLL.Services
                 sale.NetAmount =
                     sale.TotalAmount - sale.Discount;
 
-                // Payment and status are controlled by backend
                 sale.PaidAmount = 0;
                 sale.Status = 1;
                 sale.CancellationReason = null;
                 sale.CancelledAt = null;
-
                 sale.Notes = sale.Notes?.Trim();
 
                 await _unitOfWork.Sales.AddAsync(sale);
@@ -284,11 +310,9 @@ namespace SalesManagement.BLL.Services
                 foreach (var detail in saleDetails)
                 {
                     detail.SaleId = sale.Id;
-
                     await _unitOfWork.SaleDetails.AddAsync(detail);
                 }
 
-                // Update Stock and Create Inventory Ledger Transactions
                 foreach (var group in groupedItems)
                 {
                     var product = products[group.Key];
@@ -315,7 +339,6 @@ namespace SalesManagement.BLL.Services
                 }
 
                 await _unitOfWork.SaveAsync();
-
                 await transaction.CommitAsync();
             }
             catch
@@ -326,7 +349,6 @@ namespace SalesManagement.BLL.Services
         }
 
         // ADD PAYMENT TO EXISTING SALE
-        // Uses SQL Server locking to prevent concurrent overpayment.
         public async Task<bool> AddPaymentAsync(
             int saleId,
             CreateSalePaymentRequestDto request)
@@ -356,8 +378,6 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // Acquire update lock on the Sale row.
-                // The lock remains until transaction completes.
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
                         SELECT *
@@ -372,8 +392,6 @@ namespace SalesManagement.BLL.Services
                     return false;
                 }
 
-                // Refresh tracked entity with the latest database values.
-                // The SQL update lock is already held by this transaction.
                 await _context.Entry(sale).ReloadAsync();
 
                 if (sale.Status != 1)
@@ -406,7 +424,6 @@ namespace SalesManagement.BLL.Services
                 sale.PaidAmount += request.Amount;
 
                 await _context.SaveChangesAsync();
-
                 await transaction.CommitAsync();
 
                 return true;
@@ -419,7 +436,6 @@ namespace SalesManagement.BLL.Services
         }
 
         // UPDATE SALE
-        // Only Notes can be updated for active sales.
         public async Task UpdateAsync(Sale sale)
         {
             if (sale == null)
@@ -437,7 +453,6 @@ namespace SalesManagement.BLL.Services
                 throw new InvalidOperationException(
                     "Sale not found.");
 
-            // Only active sales can be updated
             if (existingSale.Status != 1)
                 throw new InvalidOperationException(
                     "Only active sales can be updated.");
@@ -460,8 +475,7 @@ namespace SalesManagement.BLL.Services
 
             if (financialDataChanged)
                 throw new InvalidOperationException(
-                    "Sale invoice, customer, date and financial details " +
-                    "cannot be changed after creation.");
+                    "Sale invoice, customer, date and financial details cannot be changed after creation.");
 
             existingSale.Notes = sale.Notes?.Trim();
 
@@ -469,7 +483,6 @@ namespace SalesManagement.BLL.Services
         }
 
         // DELETE SALE, RESTORE STOCK AND CREATE INVENTORY LEDGER
-        // Uses SQL Server locking to prevent concurrent payment/deletion.
         public async Task DeleteAsync(int id)
         {
             if (id <= 0)
@@ -482,8 +495,6 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // Acquire update lock on the Sale row.
-                // AddPaymentAsync uses the same locking strategy.
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
                         SELECT *
@@ -498,16 +509,12 @@ namespace SalesManagement.BLL.Services
                     return;
                 }
 
-                // Refresh tracked entity with the latest database values.
-                // The SQL update lock is already held by this transaction.
                 await _context.Entry(sale).ReloadAsync();
 
-                // Only active sales can be deleted.
                 if (sale.Status != 1)
                     throw new InvalidOperationException(
                         "Cancelled or returned sales cannot be deleted.");
 
-                // Check payment history while holding the Sale row lock.
                 var hasPayments = await _context.SalePayments
                     .AnyAsync(p => p.SaleId == id);
 
@@ -515,7 +522,6 @@ namespace SalesManagement.BLL.Services
                     throw new InvalidOperationException(
                         "This sale cannot be deleted because payment history exists.");
 
-                // Check return history inside the transaction.
                 var hasReturns = await _context.SaleReturns
                     .AnyAsync(r => r.SaleId == id);
 
@@ -532,26 +538,33 @@ namespace SalesManagement.BLL.Services
                     .Distinct()
                     .ToList();
 
-                var products = await _context.Products
-                    .Where(p => productIds.Contains(p.Id))
-                    .ToDictionaryAsync(p => p.Id);
+                var products = new Dictionary<int, Product>();
 
-                // Group sale details by product.
+                foreach (var productId in productIds.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product != null)
+                        products.Add(product.Id, product);
+                }
+
                 var groupedItems = saleDetails
                     .GroupBy(sd => sd.ProductId)
                     .ToList();
 
-                // Restore stock and create cancellation ledger transactions.
                 foreach (var group in groupedItems)
                 {
-                    var productId = group.Key;
-
                     if (!products.TryGetValue(
-                        productId, out var product))
+                        group.Key, out var product))
                     {
                         throw new InvalidOperationException(
-                            $"Product ID {productId} not found. " +
-                            "Sale cannot be deleted.");
+                            $"Product ID {group.Key} not found. Sale cannot be deleted.");
                     }
 
                     var previousStock = product.StockQuantity;
@@ -578,11 +591,9 @@ namespace SalesManagement.BLL.Services
                 }
 
                 _context.SaleDetails.RemoveRange(saleDetails);
-
                 _context.Sales.Remove(sale);
 
                 await _context.SaveChangesAsync();
-
                 await transaction.CommitAsync();
             }
             catch
@@ -590,6 +601,439 @@ namespace SalesManagement.BLL.Services
                 await transaction.RollbackAsync();
                 throw;
             }
+        }
+
+        // =====================================================
+        // SALE RETURN
+        // =====================================================
+
+        // CREATE SALE RETURN
+        public async Task<SaleReturnResponseDto> CreateReturnAsync(
+            CreateSaleReturnRequestDto request)
+        {
+            if (request == null)
+                throw new InvalidOperationException(
+                    "Return request is required.");
+
+            if (request.SaleId <= 0)
+                throw new InvalidOperationException("Invalid sale ID.");
+
+            if (request.Items == null || request.Items.Count == 0)
+                throw new InvalidOperationException(
+                    "At least one return item is required.");
+
+            if (string.IsNullOrWhiteSpace(request.ReturnReason))
+                throw new InvalidOperationException(
+                    "Return reason is required.");
+
+            if (request.PaymentMethod < 1 || request.PaymentMethod > 4)
+                throw new InvalidOperationException(
+                    "Invalid payment method.");
+
+            if (request.Items.Any(x =>
+                x.SaleDetailId <= 0 ||
+                x.Quantity <= 0 ||
+                x.Condition < 1 ||
+                x.Condition > 2))
+            {
+                throw new InvalidOperationException(
+                    "Invalid return item information.");
+            }
+
+            if (request.Items
+                .GroupBy(x => x.SaleDetailId)
+                .Any(g => g.Count() > 1))
+            {
+                throw new InvalidOperationException(
+                    "Duplicate sale detail items are not allowed.");
+            }
+
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
+
+            try
+            {
+                // Lock Sale row.
+                var sale = await _context.Sales
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {request.SaleId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (sale == null)
+                    throw new InvalidOperationException("Sale not found.");
+
+                if (sale.Status != 1 && sale.Status != 3)
+                    throw new InvalidOperationException(
+                        "Only active or partially returned sales can be returned.");
+
+                var saleDetails = await _context.SaleDetails
+                    .Where(x => x.SaleId == sale.Id)
+                    .ToListAsync();
+
+                if (saleDetails.Count == 0)
+                    throw new InvalidOperationException(
+                        "No sale details found.");
+
+                var saleDetailDictionary = saleDetails
+                    .ToDictionary(x => x.Id);
+
+                // Get previous returned quantities.
+                var previousReturns = await (
+                    from detail in _context.SaleReturnDetails.AsNoTracking()
+                    join previousReturn in _context.SaleReturns.AsNoTracking()
+                        on detail.SaleReturnId equals previousReturn.Id
+                    where previousReturn.SaleId == sale.Id
+                    group detail by detail.SaleDetailId into g
+                    select new
+                    {
+                        SaleDetailId = g.Key,
+                        ReturnedQuantity = g.Sum(x => x.Quantity)
+                    }
+                ).ToDictionaryAsync(
+                    x => x.SaleDetailId,
+                    x => x.ReturnedQuantity);
+
+                // Validate returnable quantities.
+                foreach (var item in request.Items)
+                {
+                    if (!saleDetailDictionary.TryGetValue(
+                        item.SaleDetailId, out var saleDetail))
+                    {
+                        throw new InvalidOperationException(
+                            $"Sale detail ID {item.SaleDetailId} does not belong to this sale.");
+                    }
+
+                    var alreadyReturned =
+                        previousReturns.GetValueOrDefault(item.SaleDetailId);
+
+                    var remainingQuantity =
+                        saleDetail.Quantity - alreadyReturned;
+
+                    if (item.Quantity > remainingQuantity)
+                    {
+                        throw new InvalidOperationException(
+                            $"Cannot return {item.Quantity}. " +
+                            $"Remaining returnable quantity: {remainingQuantity:0.00}.");
+                    }
+                }
+
+                // Calculate return amount after proportional discount.
+                decimal totalReturnAmount = 0;
+
+                var returnCalculations = new List<(
+                    CreateSaleReturnItemDto Item,
+                    SaleDetails Detail,
+                    decimal TotalPrice)>();
+
+                foreach (var item in request.Items)
+                {
+                    var detail = saleDetailDictionary[item.SaleDetailId];
+
+                    var grossAmount =
+                        detail.UnitPrice * item.Quantity;
+
+                    var allocatedDiscount = sale.TotalAmount > 0
+                        ? Math.Round(
+                            (grossAmount / sale.TotalAmount) * sale.Discount,
+                            2,
+                            MidpointRounding.AwayFromZero)
+                        : 0;
+
+                    var returnAmount = grossAmount - allocatedDiscount;
+
+                    if (returnAmount <= 0)
+                        throw new InvalidOperationException(
+                            "Invalid return amount.");
+
+                    returnCalculations.Add((
+                        item,
+                        detail,
+                        returnAmount));
+
+                    totalReturnAmount += returnAmount;
+                }
+
+                totalReturnAmount = Math.Round(
+                    totalReturnAmount,
+                    2,
+                    MidpointRounding.AwayFromZero);
+
+                // Calculate previous due adjustments for this sale.
+                var previousSaleReturnIds = _context.SaleReturns
+                    .Where(x => x.SaleId == sale.Id)
+                    .Select(x => x.Id);
+
+                var previousDueAdjusted = await
+                    _context.CustomerCreditTransactions
+                        .Where(x =>
+                            x.CustomerId == sale.CustomerId &&
+                            x.TransactionType == 1 &&
+                            x.SaleReturnId != null &&
+                            previousSaleReturnIds.Contains(
+                                x.SaleReturnId.Value))
+                        .SumAsync(x => (decimal?)x.Amount) ?? 0;
+
+                var remainingDue = Math.Max(
+                    0,
+                    sale.NetAmount -
+                    sale.PaidAmount -
+                    previousDueAdjusted);
+
+                var dueAdjustedAmount = Math.Min(
+                    totalReturnAmount,
+                    remainingDue);
+
+                // Lock affected normal-return products.
+                var normalProductIds = returnCalculations
+                    .Where(x => x.Item.Condition == 1)
+                    .Select(x => x.Detail.ProductId)
+                    .Distinct()
+                    .OrderBy(x => x)
+                    .ToList();
+
+                var lockedProducts = new Dictionary<int, Product>();
+
+                foreach (var productId in normalProductIds)
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product == null)
+                        throw new InvalidOperationException(
+                            $"Product ID {productId} not found.");
+
+                    lockedProducts.Add(productId, product);
+                }
+
+                // Create Sale Return.
+                var saleReturn = new SaleReturn
+                {
+                    SaleId = sale.Id,
+                    ReturnDate = request.ReturnDate,
+                    TotalReturnAmount = totalReturnAmount,
+                    PaymentMethod = request.PaymentMethod,
+                    ReturnReason = request.ReturnReason.Trim(),
+                    Notes = request.Notes?.Trim()
+                };
+
+                await _context.SaleReturns.AddAsync(saleReturn);
+                await _context.SaveChangesAsync();
+
+                // Create return details.
+                var returnDetails = new List<SaleReturnDetail>();
+
+                foreach (var calculation in returnCalculations)
+                {
+                    var returnDetail = new SaleReturnDetail
+                    {
+                        SaleReturnId = saleReturn.Id,
+                        SaleDetailId = calculation.Detail.Id,
+                        ProductId = calculation.Detail.ProductId,
+                        Quantity = calculation.Item.Quantity,
+                        UnitPrice = calculation.Detail.UnitPrice,
+                        TotalPrice = calculation.TotalPrice,
+                        Condition = calculation.Item.Condition
+                    };
+
+                    returnDetails.Add(returnDetail);
+                }
+
+                await _context.SaleReturnDetails.AddRangeAsync(
+                    returnDetails);
+
+                // Restore stock only for normal returned products.
+                foreach (var group in returnCalculations
+                    .Where(x => x.Item.Condition == 1)
+                    .GroupBy(x => x.Detail.ProductId))
+                {
+                    var product = lockedProducts[group.Key];
+
+                    var previousStock = product.StockQuantity;
+                    var quantity = group.Sum(x => x.Item.Quantity);
+                    var newStock = previousStock + quantity;
+
+                    product.StockQuantity = newStock;
+
+                    var inventoryTransaction = new InventoryTransaction
+                    {
+                        ProductId = product.Id,
+                        TransactionType = InventoryTransactionType.StockIn,
+                        QuantityChange = quantity,
+                        PreviousStock = previousStock,
+                        NewStock = newStock,
+                        Remarks =
+                            $"Stock restored from Sale Return: {sale.InvoiceNumber}",
+                        TransactionDate = DateTime.UtcNow
+                    };
+
+                    await _unitOfWork.Inventory.AddAsync(
+                        inventoryTransaction);
+                }
+
+                // Record Customer Due Adjustment.
+                if (dueAdjustedAmount > 0)
+                {
+                    var creditTransaction =
+                        new CustomerCreditTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            SaleReturnId = saleReturn.Id,
+                            Amount = dueAdjustedAmount,
+                            TransactionDate = DateTime.UtcNow,
+                            TransactionType = 1,
+                            Description =
+                                $"Customer due adjusted from Sale Return: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerCreditTransactions.AddAsync(
+                        creditTransaction);
+                }
+
+                // Update Sale Status.
+                bool allFullyReturned = true;
+
+                foreach (var detail in saleDetails)
+                {
+                    var previouslyReturned =
+                        previousReturns.GetValueOrDefault(detail.Id);
+
+                    var currentReturn = request.Items
+                        .Where(x => x.SaleDetailId == detail.Id)
+                        .Sum(x => x.Quantity);
+
+                    if (previouslyReturned + currentReturn < detail.Quantity)
+                    {
+                        allFullyReturned = false;
+                        break;
+                    }
+                }
+
+                sale.Status = allFullyReturned ? 4 : 3;
+
+                await _context.SaveChangesAsync();
+                await transaction.CommitAsync();
+
+                var response = await GetReturnByIdAsync(saleReturn.Id);
+
+                if (response == null)
+                    throw new InvalidOperationException(
+                        "Sale return was created but response could not be loaded.");
+
+                return response;
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
+        }
+
+        // GET ALL RETURNS BY SALE ID
+        public async Task<IEnumerable<SaleReturnResponseDto>>
+            GetReturnsBySaleIdAsync(int saleId)
+        {
+            if (saleId <= 0)
+                throw new InvalidOperationException(
+                    "Invalid sale ID.");
+
+            var saleExists = await _context.Sales
+                .AnyAsync(x => x.Id == saleId);
+
+            if (!saleExists)
+                throw new InvalidOperationException(
+                    "Sale not found.");
+
+            var returnIds = await _context.SaleReturns
+                .AsNoTracking()
+                .Where(x => x.SaleId == saleId)
+                .OrderByDescending(x => x.ReturnDate)
+                .ThenByDescending(x => x.Id)
+                .Select(x => x.Id)
+                .ToListAsync();
+
+            var results = new List<SaleReturnResponseDto>();
+
+            foreach (var returnId in returnIds)
+            {
+                var result = await GetReturnByIdAsync(returnId);
+
+                if (result != null)
+                    results.Add(result);
+            }
+
+            return results;
+        }
+
+        // GET RETURN DETAILS BY RETURN ID
+        public async Task<SaleReturnResponseDto?> GetReturnByIdAsync(
+            int returnId)
+        {
+            if (returnId <= 0)
+                throw new InvalidOperationException(
+                    "Invalid return ID.");
+
+            var result = await (
+                from returnRecord in _context.SaleReturns.AsNoTracking()
+                join sale in _context.Sales.AsNoTracking()
+                    on returnRecord.SaleId equals sale.Id
+                join customer in _context.Customers.AsNoTracking()
+                    on sale.CustomerId equals customer.Id
+                where returnRecord.Id == returnId
+                select new SaleReturnResponseDto
+                {
+                    Id = returnRecord.Id,
+                    SaleId = sale.Id,
+                    InvoiceNumber = sale.InvoiceNumber,
+                    CustomerId = customer.Id,
+                    CustomerName = customer.Name,
+                    ReturnDate = returnRecord.ReturnDate,
+                    TotalReturnAmount = returnRecord.TotalReturnAmount,
+                    PaymentMethod = returnRecord.PaymentMethod,
+                    ReturnReason = returnRecord.ReturnReason,
+                    Notes = returnRecord.Notes
+                }
+            ).FirstOrDefaultAsync();
+
+            if (result == null)
+                return null;
+
+            // Calculate due adjustment recorded for this return.
+            result.DueAdjustedAmount =
+                await _context.CustomerCreditTransactions
+                    .Where(x =>
+                        x.SaleReturnId == returnId &&
+                        x.TransactionType == 1)
+                    .SumAsync(x => (decimal?)x.Amount) ?? 0;
+
+            result.Items = await (
+                from detail in _context.SaleReturnDetails.AsNoTracking()
+                join product in _context.Products.AsNoTracking()
+                    on detail.ProductId equals product.Id
+                where detail.SaleReturnId == returnId
+                select new SaleReturnItemResponseDto
+                {
+                    Id = detail.Id,
+                    SaleDetailId = detail.SaleDetailId,
+                    ProductId = detail.ProductId,
+                    ProductName = product.Name,
+                    ProductCode = product.ProductCode,
+                    Quantity = detail.Quantity,
+                    UnitPrice = detail.UnitPrice,
+                    TotalPrice = detail.TotalPrice,
+                    Condition = detail.Condition
+                }
+            ).ToListAsync();
+
+            return result;
         }
     }
 }

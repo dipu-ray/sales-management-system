@@ -97,20 +97,6 @@ namespace SalesManagement.BLL.Services
 
             var invoiceNumber = request.InvoiceNumber.Trim();
 
-            var invoiceExists = await _context.Purchases
-                .AnyAsync(p => p.InvoiceNumber == invoiceNumber);
-
-            if (invoiceExists)
-                throw new ArgumentException(
-                    "Invoice number already exists.");
-
-            var supplierExists = await _context.Suppliers
-                .AnyAsync(s => s.Id == request.SupplierId);
-
-            if (!supplierExists)
-                throw new ArgumentException(
-                    "Supplier not found.");
-
             foreach (var item in request.Items)
             {
                 if (item.ProductId <= 0)
@@ -132,14 +118,6 @@ namespace SalesManagement.BLL.Services
                     g => g.Key,
                     g => g.Sum(i => i.Quantity));
 
-            var products = await _context.Products
-                .Where(p => requestedProducts.Keys.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id);
-
-            if (products.Count != requestedProducts.Count)
-                throw new ArgumentException(
-                    "One or more products were not found.");
-
             var totalAmount = request.Items.Sum(
                 i => i.Quantity * i.UnitPrice);
 
@@ -149,7 +127,6 @@ namespace SalesManagement.BLL.Services
 
             var netAmount = totalAmount - request.Discount;
 
-            // Paid Amount + Advance Adjustment Validation
             if (request.PaidAmount + request.AdvanceAdjustedAmount
                 > netAmount)
             {
@@ -157,34 +134,79 @@ namespace SalesManagement.BLL.Services
                     "Paid amount and advance adjusted amount cannot exceed net amount.");
             }
 
-            // =====================================
-            // Check Supplier Available Advance
-            // =====================================
-
-            var supplierLedger = await _supplierService.GetLedgerAsync(
-                request.SupplierId);
-
-            if (supplierLedger == null)
-                throw new ArgumentException(
-                    "Supplier ledger not found.");
-
-            if (request.AdvanceAdjustedAmount >
-                supplierLedger.ClosingAdvance)
-            {
-                throw new ArgumentException(
-                    $"Advance adjustment cannot exceed available supplier advance: {supplierLedger.ClosingAdvance}.");
-            }
-
             var dueAmount = netAmount
                 - request.PaidAmount
                 - request.AdvanceAdjustedAmount;
 
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
-                // Create Purchase
+                // 1. Check Duplicate Invoice Number
+
+                var invoiceExists = await _context.Purchases
+                    .AnyAsync(p => p.InvoiceNumber == invoiceNumber);
+
+                if (invoiceExists)
+                    throw new ArgumentException(
+                        "Invoice number already exists.");
+
+                // 2. Lock Supplier Row
+
+                var supplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {request.SupplierId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (supplier == null)
+                    throw new ArgumentException(
+                        "Supplier not found.");
+
+                // 3. Lock Product Rows
+
+                var products = new Dictionary<int, Product>();
+
+                foreach (var productId in requestedProducts.Keys.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product != null)
+                        products.Add(product.Id, product);
+                }
+
+                if (products.Count != requestedProducts.Count)
+                    throw new ArgumentException(
+                        "One or more products were not found.");
+
+                // 4. Check Supplier Available Advance
+
+                var supplierLedger = await _supplierService.GetLedgerAsync(
+                    request.SupplierId);
+
+                if (supplierLedger == null)
+                    throw new ArgumentException(
+                        "Supplier ledger not found.");
+
+                if (request.AdvanceAdjustedAmount >
+                    supplierLedger.ClosingAdvance)
+                {
+                    throw new ArgumentException(
+                        $"Advance adjustment cannot exceed available supplier advance: {supplierLedger.ClosingAdvance}.");
+                }
+
+                // 5. Create Purchase
+
                 var purchase = new Purchase
                 {
                     InvoiceNumber = invoiceNumber,
@@ -201,10 +223,10 @@ namespace SalesManagement.BLL.Services
                 };
 
                 await _context.Purchases.AddAsync(purchase);
-
                 await _context.SaveChangesAsync();
 
-                // Create Purchase Details
+                // 6. Create Purchase Details
+
                 foreach (var item in request.Items)
                 {
                     var detail = new PurchaseDetail
@@ -219,7 +241,8 @@ namespace SalesManagement.BLL.Services
                     await _context.PurchaseDetails.AddAsync(detail);
                 }
 
-                // Increase Product Stock
+                // 7. Increase Product Stock
+
                 foreach (var item in requestedProducts)
                 {
                     var product = products[item.Key];
@@ -245,7 +268,8 @@ namespace SalesManagement.BLL.Services
                         inventoryTransaction);
                 }
 
-                // Record Actual Supplier Payment
+                // 8. Record Actual Supplier Payment
+
                 if (request.PaidAmount > 0)
                 {
                     var payment = new PurchasePayment
@@ -275,7 +299,8 @@ namespace SalesManagement.BLL.Services
                         paymentTransaction);
                 }
 
-                // Record Remaining Supplier Payable
+                // 9. Record Remaining Supplier Payable
+
                 if (dueAmount > 0)
                 {
                     var creditTransaction =
@@ -294,8 +319,9 @@ namespace SalesManagement.BLL.Services
                         creditTransaction);
                 }
 
-                await _context.SaveChangesAsync();
+                // 10. Save and Commit
 
+                await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
                 return await GetByIdAsync(purchase.Id)
@@ -329,37 +355,88 @@ namespace SalesManagement.BLL.Services
                 throw new ArgumentException(
                     "Payment amount must be greater than zero.");
 
-            if (request.PaymentMethod <= 0)
+            if (request.PaymentMethod < 1 ||
+                request.PaymentMethod > 4)
+            {
                 throw new ArgumentException(
-                    "Valid payment method is required.");
+                    "Invalid payment method. Use 1 for Cash, 2 for Bank, 3 for bKash or 4 for Nagad.");
+            }
 
-            var purchase = await _context.Purchases
-                .FirstOrDefaultAsync(p => p.Id == purchaseId);
+            // 1. Get Supplier ID Without Tracking
 
-            if (purchase == null)
+            var supplierId = await _context.Purchases
+                .AsNoTracking()
+                .Where(p => p.Id == purchaseId)
+                .Select(p => (int?)p.SupplierId)
+                .FirstOrDefaultAsync();
+
+            if (supplierId == null)
                 return false;
 
-            if (purchase.Status != 1)
-                throw new ArgumentException(
-                    "Payment cannot be added to a cancelled purchase.");
-
-            var dueAmount = purchase.NetAmount
-                - purchase.PaidAmount
-                - purchase.AdvanceAdjustedAmount;
-
-            if (dueAmount <= 0)
-                throw new ArgumentException(
-                    "This purchase has no remaining due amount.");
-
-            if (request.Amount > dueAmount)
-                throw new ArgumentException(
-                    $"Payment cannot exceed due amount: {dueAmount}.");
-
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
+                // 2. Lock Supplier Row
+
+                var supplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {supplierId.Value}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (supplier == null)
+                    throw new ArgumentException(
+                        "Supplier not found.");
+
+                // 3. Lock Purchase Row
+
+                var purchase = await _context.Purchases
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Purchases] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {purchaseId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (purchase == null)
+                {
+                    await transaction.RollbackAsync();
+                    return false;
+                }
+
+                // 4. Verify Supplier Relationship
+
+                if (purchase.SupplierId != supplierId.Value)
+                    throw new InvalidOperationException(
+                        "Purchase supplier information changed. Please retry.");
+
+                // 5. Validate Purchase Status
+
+                if (purchase.Status != 1)
+                    throw new ArgumentException(
+                        "Payment cannot be added to a cancelled purchase.");
+
+                // 6. Calculate Current Due Amount
+
+                var dueAmount = purchase.NetAmount
+                    - purchase.PaidAmount
+                    - purchase.AdvanceAdjustedAmount;
+
+                if (dueAmount <= 0)
+                    throw new ArgumentException(
+                        "This purchase has no remaining due amount.");
+
+                if (request.Amount > dueAmount)
+                    throw new ArgumentException(
+                        $"Payment cannot exceed due amount: {dueAmount}.");
+
+                // 7. Create Purchase Payment
+
                 var payment = new PurchasePayment
                 {
                     PurchaseId = purchase.Id,
@@ -371,7 +448,11 @@ namespace SalesManagement.BLL.Services
 
                 await _context.PurchasePayments.AddAsync(payment);
 
+                // 8. Update Purchase Paid Amount
+
                 purchase.PaidAmount += request.Amount;
+
+                // 9. Record Supplier Ledger Transaction
 
                 var creditTransaction =
                     new SupplierCreditTransaction
@@ -388,8 +469,9 @@ namespace SalesManagement.BLL.Services
                 await _context.SupplierCreditTransactions.AddAsync(
                     creditTransaction);
 
-                await _context.SaveChangesAsync();
+                // 10. Save and Commit
 
+                await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
                 return true;
@@ -428,63 +510,127 @@ namespace SalesManagement.BLL.Services
                     "Invalid settlement type. Use 1 for Refund or 2 for Supplier Advance.");
             }
 
-            var purchase = await _context.Purchases
-                .FirstOrDefaultAsync(p => p.Id == purchaseId);
+            // 1. Get Supplier ID Without Tracking
 
-            if (purchase == null)
+            var supplierId = await _context.Purchases
+                .AsNoTracking()
+                .Where(p => p.Id == purchaseId)
+                .Select(p => (int?)p.SupplierId)
+                .FirstOrDefaultAsync();
+
+            if (supplierId == null)
                 return false;
 
-            if (purchase.Status != 1)
-                throw new ArgumentException(
-                    "This purchase is already cancelled.");
-
-            var dueAmount = purchase.NetAmount
-                - purchase.PaidAmount
-                - purchase.AdvanceAdjustedAmount;
-
-            if (dueAmount < 0)
-                throw new ArgumentException(
-                    "Purchase payment data is invalid.");
-
-            var purchaseDetails = await _context.PurchaseDetails
-                .Where(d => d.PurchaseId == purchaseId)
-                .ToListAsync();
-
-            if (!purchaseDetails.Any())
-                throw new ArgumentException(
-                    "Purchase details not found.");
-
-            var productQuantities = purchaseDetails
-                .GroupBy(d => d.ProductId)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Sum(d => d.Quantity));
-
-            var products = await _context.Products
-                .Where(p => productQuantities.Keys.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id);
-
-            if (products.Count != productQuantities.Count)
-                throw new ArgumentException(
-                    "One or more purchased products were not found.");
-
-            foreach (var item in productQuantities)
-            {
-                var product = products[item.Key];
-
-                if (product.StockQuantity < item.Value)
-                {
-                    throw new ArgumentException(
-                        $"Cannot cancel purchase. Insufficient stock for product: {product.Name}. Current stock: {product.StockQuantity}, required: {item.Value}.");
-                }
-            }
-
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
-                // Reverse Product Stock
+                // 2. Lock Supplier Row
+
+                var supplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {supplierId.Value}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (supplier == null)
+                    throw new ArgumentException(
+                        "Supplier not found.");
+
+                // 3. Lock Purchase Row
+
+                var purchase = await _context.Purchases
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Purchases] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {purchaseId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (purchase == null)
+                {
+                    await transaction.RollbackAsync();
+                    return false;
+                }
+
+                if (purchase.SupplierId != supplierId.Value)
+                    throw new InvalidOperationException(
+                        "Purchase supplier information changed. Please retry.");
+
+                // 4. Validate Purchase Status
+
+                if (purchase.Status != 1)
+                    throw new ArgumentException(
+                        "This purchase is already cancelled.");
+
+                // 5. Calculate Remaining Due Amount
+
+                var dueAmount = purchase.NetAmount
+                    - purchase.PaidAmount
+                    - purchase.AdvanceAdjustedAmount;
+
+                if (dueAmount < 0)
+                    throw new ArgumentException(
+                        "Purchase payment data is invalid.");
+
+                // 6. Load Purchase Details
+
+                var purchaseDetails = await _context.PurchaseDetails
+                    .AsNoTracking()
+                    .Where(d => d.PurchaseId == purchaseId)
+                    .ToListAsync();
+
+                if (!purchaseDetails.Any())
+                    throw new ArgumentException(
+                        "Purchase details not found.");
+
+                var productQuantities = purchaseDetails
+                    .GroupBy(d => d.ProductId)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.Sum(d => d.Quantity));
+
+                // 7. Lock Product Rows
+
+                var products = new Dictionary<int, Product>();
+
+                foreach (var productId in productQuantities.Keys.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product != null)
+                        products.Add(product.Id, product);
+                }
+
+                if (products.Count != productQuantities.Count)
+                    throw new ArgumentException(
+                        "One or more purchased products were not found.");
+
+                // 8. Validate Current Product Stock
+
+                foreach (var item in productQuantities)
+                {
+                    var product = products[item.Key];
+
+                    if (product.StockQuantity < item.Value)
+                    {
+                        throw new ArgumentException(
+                            $"Cannot cancel purchase. Insufficient stock for product: {product.Name}. Current stock: {product.StockQuantity}, required: {item.Value}.");
+                    }
+                }
+
+                // 9. Reverse Product Stock
+
                 foreach (var item in productQuantities)
                 {
                     var product = products[item.Key];
@@ -510,7 +656,8 @@ namespace SalesManagement.BLL.Services
                         inventoryTransaction);
                 }
 
-                // Reverse Remaining Supplier Payable
+                // 10. Reverse Remaining Supplier Payable
+
                 if (dueAmount > 0)
                 {
                     var payableReversal =
@@ -529,7 +676,8 @@ namespace SalesManagement.BLL.Services
                         payableReversal);
                 }
 
-                // Settle Actual Paid Amount
+                // 11. Settle Actual Paid Amount
+
                 if (purchase.PaidAmount > 0)
                 {
                     var settlementTransaction =
@@ -551,16 +699,19 @@ namespace SalesManagement.BLL.Services
                         settlementTransaction);
                 }
 
-                // Previously Adjusted Advance is restored
+                // Previously adjusted advance is restored
                 // by Supplier Ledger using Purchase.AdvanceAdjustedAmount.
+
+                // 12. Update Purchase Cancellation Info
 
                 purchase.Status = 2;
                 purchase.CancellationReason = request.Reason.Trim();
                 purchase.CancelledAt = DateTime.UtcNow;
                 purchase.SettlementType = request.SettlementType;
 
-                await _context.SaveChangesAsync();
+                // 13. Save and Commit
 
+                await _context.SaveChangesAsync();
                 await transaction.CommitAsync();
 
                 return true;
@@ -611,6 +762,7 @@ namespace SalesManagement.BLL.Services
         // Create Purchase Return
         // =====================================
 
+
         public async Task<PurchaseReturnResponseDto> CreateReturnAsync(
             CreatePurchaseReturnRequestDto request)
         {
@@ -658,7 +810,10 @@ namespace SalesManagement.BLL.Services
                         "Invalid product condition. Use 1 for Normal or 2 for Damaged.");
             }
 
-            // Validate Duplicate Purchase Details
+            // =====================================
+            // 1. Validate Duplicate Purchase Details
+            // =====================================
+
             var duplicateItems = request.Items
                 .GroupBy(i => i.PurchaseDetailId)
                 .Where(g => g.Select(x => x.Condition)
@@ -672,7 +827,10 @@ namespace SalesManagement.BLL.Services
                     "The same purchase detail cannot have multiple product conditions in one return request.");
             }
 
-            // Group Duplicate Purchase Detail IDs
+            // =====================================
+            // 2. Group Requested Items
+            // =====================================
+
             var requestedItems = request.Items
                 .GroupBy(i => i.PurchaseDetailId)
                 .Select(g => new
@@ -683,134 +841,227 @@ namespace SalesManagement.BLL.Services
                 })
                 .ToList();
 
-            // Load Purchase
-            var purchase = await _context.Purchases
-                .FirstOrDefaultAsync(p => p.Id == request.PurchaseId);
+            // =====================================
+            // 3. Get Supplier ID Without Tracking
+            // =====================================
 
-            if (purchase == null)
+            var supplierId = await _context.Purchases
+                .AsNoTracking()
+                .Where(p => p.Id == request.PurchaseId)
+                .Select(p => (int?)p.SupplierId)
+                .FirstOrDefaultAsync();
+
+            if (supplierId == null)
                 throw new ArgumentException(
                     "Purchase not found.");
 
-            if (purchase.Status != 1)
-                throw new ArgumentException(
-                    "Return cannot be created for a cancelled purchase.");
-
-            // Load Original Purchase Details
-            var purchaseDetails = await _context.PurchaseDetails
-                .Where(d =>
-                    d.PurchaseId == request.PurchaseId &&
-                    requestedItems.Select(x => x.PurchaseDetailId)
-                        .Contains(d.Id))
-                .ToListAsync();
-
-            if (purchaseDetails.Count != requestedItems.Count)
-                throw new ArgumentException(
-                    "One or more purchase details do not belong to this purchase.");
-
-            var detailDictionary = purchaseDetails
-                .ToDictionary(d => d.Id);
-
-            // Check Previously Returned Quantities
-            var detailIds = requestedItems
-                .Select(x => x.PurchaseDetailId)
-                .ToList();
-
-            var previousReturns = await _context.PurchaseReturnDetails
-                .Where(d => detailIds.Contains(d.PurchaseDetailId))
-                .GroupBy(d => d.PurchaseDetailId)
-                .Select(g => new
-                {
-                    PurchaseDetailId = g.Key,
-                    ReturnedQuantity = g.Sum(x => x.Quantity)
-                })
-                .ToDictionaryAsync(
-                    x => x.PurchaseDetailId,
-                    x => x.ReturnedQuantity);
-
-            // Validate Remaining Returnable Quantity
-            foreach (var item in requestedItems)
-            {
-                var detail = detailDictionary[item.PurchaseDetailId];
-
-                var alreadyReturned =
-                    previousReturns.GetValueOrDefault(
-                        item.PurchaseDetailId, 0);
-
-                var remainingQuantity =
-                    detail.Quantity - alreadyReturned;
-
-                if (item.Quantity > remainingQuantity)
-                {
-                    throw new ArgumentException(
-                        $"Cannot return {item.Quantity}. Remaining returnable quantity for Purchase Detail {detail.Id}: {remainingQuantity}.");
-                }
-            }
-
-            // Group Return Quantities By Product
-            var productQuantities = requestedItems
-                .Join(
-                    purchaseDetails,
-                    requested => requested.PurchaseDetailId,
-                    detail => detail.Id,
-                    (requested, detail) => new
-                    {
-                        detail.ProductId,
-                        requested.Quantity
-                    })
-                .GroupBy(x => x.ProductId)
-                .ToDictionary(
-                    g => g.Key,
-                    g => g.Sum(x => x.Quantity));
-
-            var products = await _context.Products
-                .Where(p => productQuantities.Keys.Contains(p.Id))
-                .ToDictionaryAsync(p => p.Id);
-
-            if (products.Count != productQuantities.Count)
-                throw new ArgumentException(
-                    "One or more return products were not found.");
-
-            // Stock Validation
-            foreach (var item in productQuantities)
-            {
-                var product = products[item.Key];
-
-                if (product.StockQuantity < item.Value)
-                {
-                    throw new ArgumentException(
-                        $"Cannot return product {product.Name}. Current stock: {product.StockQuantity}, return quantity: {item.Value}.");
-                }
-            }
-
-            // Calculate Return Amount Using Original Purchase Discount
-            var grossReturnAmount = requestedItems.Sum(item =>
-            {
-                var detail = detailDictionary[item.PurchaseDetailId];
-
-                return item.Quantity * detail.UnitPrice;
-            });
-
-            decimal discountRatio = purchase.TotalAmount > 0
-                ? purchase.Discount / purchase.TotalAmount
-                : 0;
-
-            var totalReturnAmount = Math.Round(
-                grossReturnAmount * (1 - discountRatio),
-                2,
-                MidpointRounding.AwayFromZero);
-
-            if (totalReturnAmount <= 0)
-                throw new ArgumentException(
-                    "Purchase return amount must be greater than zero.");
+            // =====================================
+            // 4. Begin Transaction
+            // =====================================
 
             await using var transaction =
-                await _context.Database.BeginTransactionAsync();
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
             try
             {
                 // =====================================
-                // 1. Calculate Supplier Due Adjustment
+                // 5. Lock Supplier Row
                 // =====================================
+
+                var supplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                SELECT *
+                FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {supplierId.Value}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (supplier == null)
+                    throw new ArgumentException(
+                        "Supplier not found.");
+
+                // =====================================
+                // 6. Lock Purchase Row
+                // =====================================
+
+                var purchase = await _context.Purchases
+                    .FromSqlInterpolated($@"
+                SELECT *
+                FROM [Purchases] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {request.PurchaseId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (purchase == null)
+                    throw new ArgumentException(
+                        "Purchase not found.");
+
+                if (purchase.SupplierId != supplierId.Value)
+                    throw new InvalidOperationException(
+                        "Purchase supplier information changed. Please retry.");
+
+                // =====================================
+                // 7. Validate Purchase Status
+                // =====================================
+
+                if (purchase.Status != 1)
+                    throw new ArgumentException(
+                        "Return cannot be created for a cancelled purchase.");
+
+                // =====================================
+                // 8. Load Original Purchase Details
+                // =====================================
+
+                var detailIds = requestedItems
+                    .Select(x => x.PurchaseDetailId)
+                    .ToList();
+
+                var purchaseDetails = await _context.PurchaseDetails
+                    .AsNoTracking()
+                    .Where(d =>
+                        d.PurchaseId == request.PurchaseId &&
+                        detailIds.Contains(d.Id))
+                    .ToListAsync();
+
+                if (purchaseDetails.Count != requestedItems.Count)
+                    throw new ArgumentException(
+                        "One or more purchase details do not belong to this purchase.");
+
+                var detailDictionary = purchaseDetails
+                    .ToDictionary(d => d.Id);
+
+                // =====================================
+                // 9. Check Previously Returned Quantities
+                // =====================================
+
+                // This query executes after acquiring the Purchase
+                // Row Lock. Concurrent returns for this Purchase
+                // must wait until the current transaction completes.
+
+                var previousReturns = await _context.PurchaseReturnDetails
+                    .AsNoTracking()
+                    .Where(d => detailIds.Contains(d.PurchaseDetailId))
+                    .GroupBy(d => d.PurchaseDetailId)
+                    .Select(g => new
+                    {
+                        PurchaseDetailId = g.Key,
+                        ReturnedQuantity = g.Sum(x => x.Quantity)
+                    })
+                    .ToDictionaryAsync(
+                        x => x.PurchaseDetailId,
+                        x => x.ReturnedQuantity);
+
+                // =====================================
+                // 10. Validate Remaining Returnable Quantity
+                // =====================================
+
+                foreach (var item in requestedItems)
+                {
+                    var detail = detailDictionary[item.PurchaseDetailId];
+
+                    var alreadyReturned =
+                        previousReturns.GetValueOrDefault(
+                            item.PurchaseDetailId, 0);
+
+                    var remainingQuantity =
+                        detail.Quantity - alreadyReturned;
+
+                    if (item.Quantity > remainingQuantity)
+                    {
+                        throw new ArgumentException(
+                            $"Cannot return {item.Quantity}. Remaining returnable quantity for Purchase Detail {detail.Id}: {remainingQuantity}.");
+                    }
+                }
+
+                // =====================================
+                // 11. Group Return Quantities By Product
+                // =====================================
+
+                var productQuantities = requestedItems
+                    .Join(
+                        purchaseDetails,
+                        requested => requested.PurchaseDetailId,
+                        detail => detail.Id,
+                        (requested, detail) => new
+                        {
+                            detail.ProductId,
+                            requested.Quantity
+                        })
+                    .GroupBy(x => x.ProductId)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.Sum(x => x.Quantity));
+
+                // =====================================
+                // 12. Lock Product Rows
+                // =====================================
+
+                var products = new Dictionary<int, Product>();
+
+                foreach (var productId in productQuantities.Keys.OrderBy(id => id))
+                {
+                    var product = await _context.Products
+                        .FromSqlInterpolated($@"
+                    SELECT *
+                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                    WHERE [Id] = {productId}")
+                        .AsTracking()
+                        .FirstOrDefaultAsync();
+
+                    if (product != null)
+                        products.Add(product.Id, product);
+                }
+
+                if (products.Count != productQuantities.Count)
+                    throw new ArgumentException(
+                        "One or more return products were not found.");
+
+                // =====================================
+                // 13. Validate Current Product Stock
+                // =====================================
+
+                foreach (var item in productQuantities)
+                {
+                    var product = products[item.Key];
+
+                    if (product.StockQuantity < item.Value)
+                    {
+                        throw new ArgumentException(
+                            $"Cannot return product {product.Name}. Current stock: {product.StockQuantity}, return quantity: {item.Value}.");
+                    }
+                }
+
+                // =====================================
+                // 14. Calculate Return Amount
+                // =====================================
+
+                var grossReturnAmount = requestedItems.Sum(item =>
+                {
+                    var detail = detailDictionary[item.PurchaseDetailId];
+
+                    return item.Quantity * detail.UnitPrice;
+                });
+
+                decimal discountRatio = purchase.TotalAmount > 0
+                    ? purchase.Discount / purchase.TotalAmount
+                    : 0;
+
+                var totalReturnAmount = Math.Round(
+                    grossReturnAmount * (1 - discountRatio),
+                    2,
+                    MidpointRounding.AwayFromZero);
+
+                if (totalReturnAmount <= 0)
+                    throw new ArgumentException(
+                        "Purchase return amount must be greater than zero.");
+
+                // =====================================
+                // 15. Calculate Supplier Due Adjustment
+                // =====================================
+
+                // Supplier Row Lock is still held.
+                // Get the latest supplier ledger inside this transaction.
 
                 var supplierLedger = await _supplierService.GetLedgerAsync(
                     purchase.SupplierId);
@@ -827,7 +1078,7 @@ namespace SalesManagement.BLL.Services
                     totalReturnAmount - dueAdjustedAmount;
 
                 // =====================================
-                // 2. Create Purchase Return
+                // 16. Create Purchase Return
                 // =====================================
 
                 var purchaseReturn = new PurchaseReturn
@@ -846,7 +1097,7 @@ namespace SalesManagement.BLL.Services
                 await _context.SaveChangesAsync();
 
                 // =====================================
-                // 3. Create Return Details
+                // 17. Create Return Details
                 // =====================================
 
                 foreach (var item in requestedItems)
@@ -869,12 +1120,13 @@ namespace SalesManagement.BLL.Services
                 }
 
                 // =====================================
-                // 4. Reduce Product Stock
+                // 18. Reduce Product Stock
                 // =====================================
 
                 foreach (var item in requestedItems)
                 {
                     var detail = detailDictionary[item.PurchaseDetailId];
+
                     var product = products[detail.ProductId];
 
                     var previousStock = product.StockQuantity;
@@ -903,7 +1155,7 @@ namespace SalesManagement.BLL.Services
                 }
 
                 // =====================================
-                // 5. Record Remaining Refund / Advance
+                // 19. Record Remaining Refund / Advance
                 // =====================================
 
                 if (remainingSettlementAmount > 0)
@@ -933,7 +1185,7 @@ namespace SalesManagement.BLL.Services
                 }
 
                 // =====================================
-                // 6. Save and Commit
+                // 20. Save and Commit
                 // =====================================
 
                 await _context.SaveChangesAsync();
@@ -948,6 +1200,7 @@ namespace SalesManagement.BLL.Services
                 throw;
             }
         }
+
 
         // =====================================
         // Map Purchase Return To Response DTO

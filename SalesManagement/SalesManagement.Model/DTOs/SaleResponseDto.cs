@@ -22,8 +22,12 @@ namespace SalesManagement.Model.DTOs
         // Actual payment received from customer
         public decimal PaidAmount { get; set; }
 
-        // Outstanding amount
-        public decimal DueAmount => NetAmount - PaidAmount;
+        // Amount adjusted against customer due through Sale Returns
+        public decimal DueAdjustedAmount { get; set; }
+
+        // Outstanding amount after payments and return adjustments
+        public decimal DueAmount =>
+            Math.Max(0, NetAmount - PaidAmount - DueAdjustedAmount);
 
         public string? Notes { get; set; }
 

@@ -293,6 +293,127 @@ namespace SalesManagement.API.Controllers
             }
         }
 
+        // =====================================================
+        // SALE RETURN
+        // =====================================================
+
+        // POST: api/Sales/return
+        // Create Sale Return
+        [HttpPost("return")]
+        [ProducesResponseType(StatusCodes.Status201Created)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        [ProducesResponseType(StatusCodes.Status409Conflict)]
+        public async Task<IActionResult> CreateReturn(
+            CreateSaleReturnRequestDto request)
+        {
+            try
+            {
+                var result = await _saleService.CreateReturnAsync(request);
+
+                return CreatedAtAction(
+                    nameof(GetReturnById),
+                    new { returnId = result.Id },
+                    new
+                    {
+                        message = "Sale return created successfully.",
+                        saleReturn = result
+                    });
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (ex.Message.Contains(
+                    "not found",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    return NotFound(new
+                    {
+                        message = ex.Message
+                    });
+                }
+
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+            catch (DbUpdateException)
+            {
+                return Conflict(new
+                {
+                    message = "Sale return could not be saved because of a database conflict."
+                });
+            }
+        }
+
+        // GET: api/Sales/5/returns
+        // Get all returns for a Sale
+        [HttpGet("{saleId}/returns")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetReturnsBySaleId(int saleId)
+        {
+            try
+            {
+                var returns =
+                    await _saleService.GetReturnsBySaleIdAsync(saleId);
+
+                return Ok(returns);
+            }
+            catch (InvalidOperationException ex)
+            {
+                if (ex.Message.Contains(
+                    "not found",
+                    StringComparison.OrdinalIgnoreCase))
+                {
+                    return NotFound(new
+                    {
+                        message = ex.Message
+                    });
+                }
+
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+        }
+
+        // GET: api/Sales/returns/5
+        // Get Sale Return by Return ID
+        [HttpGet("returns/{returnId}")]
+        [ProducesResponseType(StatusCodes.Status200OK)]
+        [ProducesResponseType(StatusCodes.Status400BadRequest)]
+        [ProducesResponseType(StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> GetReturnById(int returnId)
+        {
+            if (returnId <= 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Invalid return ID."
+                });
+            }
+
+            var result =
+                await _saleService.GetReturnByIdAsync(returnId);
+
+            if (result == null)
+            {
+                return NotFound(new
+                {
+                    message = "Sale return not found."
+                });
+            }
+
+            return Ok(result);
+        }
+
+        // =====================================================
+        // DELETE SALE
+        // =====================================================
+
         // DELETE: api/Sales/5
         [HttpDelete("{id}")]
         [ProducesResponseType(StatusCodes.Status200OK)]
