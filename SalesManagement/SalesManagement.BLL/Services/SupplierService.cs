@@ -99,48 +99,76 @@ namespace SalesManagement.BLL.Services
             int id,
             UpdateSupplierRequestDto request)
         {
-            var existingSupplier =
-                await _unitOfWork.Suppliers.GetByIdAsync(id);
+            if (id <= 0)
+                throw new ArgumentException("Invalid supplier ID.");
 
-            if (existingSupplier == null)
-                return false;
+            if (request == null)
+                throw new ArgumentException(
+                    "Supplier update request is required.");
 
-            // Check whether the supplier has financial history.
-            bool hasFinancialHistory =
-                await _context.Purchases
-                    .AnyAsync(p => p.SupplierId == id)
-                ||
-                await _context.SupplierLedgerAdjustments
-                    .AnyAsync(a => a.SupplierId == id)
-                ||
-                await _context.SupplierCreditTransactions
-                    .AnyAsync(t => t.SupplierId == id);
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
-            // Prevent OpeningBalance changes after financial transactions.
-            if (hasFinancialHistory &&
-                request.OpeningBalance != existingSupplier.OpeningBalance)
+            try
             {
-                throw new InvalidOperationException(
-                    "Opening balance cannot be changed because this supplier already has financial transactions.");
+                // 1. Lock Supplier Row
+                var existingSupplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {id}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (existingSupplier == null)
+                {
+                    await transaction.RollbackAsync();
+                    return false;
+                }
+
+                // 2. Check Financial History
+                bool hasFinancialHistory =
+                    await _context.Purchases
+                        .AnyAsync(p => p.SupplierId == id)
+                    ||
+                    await _context.SupplierLedgerAdjustments
+                        .AnyAsync(a => a.SupplierId == id)
+                    ||
+                    await _context.SupplierCreditTransactions
+                        .AnyAsync(t => t.SupplierId == id);
+
+                // 3. Prevent Opening Balance Changes
+                if (hasFinancialHistory &&
+                    request.OpeningBalance != existingSupplier.OpeningBalance)
+                {
+                    throw new InvalidOperationException(
+                        "Opening balance cannot be changed because this supplier already has financial transactions.");
+                }
+
+                // 4. Update Supplier Information
+                existingSupplier.Name = request.Name.Trim();
+                existingSupplier.Phone = request.Phone.Trim();
+                existingSupplier.Email = request.Email?.Trim();
+                existingSupplier.Address = request.Address?.Trim();
+
+                if (!hasFinancialHistory)
+                {
+                    existingSupplier.OpeningBalance = request.OpeningBalance;
+                }
+
+                // 5. Save and Commit
+                await _context.SaveChangesAsync();
+
+                await transaction.CommitAsync();
+
+                return true;
             }
-
-            // Update supplier information.
-            existingSupplier.Name = request.Name.Trim();
-            existingSupplier.Phone = request.Phone.Trim();
-            existingSupplier.Email = request.Email?.Trim();
-            existingSupplier.Address = request.Address?.Trim();
-
-            // OpeningBalance can change only before financial history exists.
-            if (!hasFinancialHistory)
+            catch
             {
-                existingSupplier.OpeningBalance = request.OpeningBalance;
+                await transaction.RollbackAsync();
+                throw;
             }
-
-            _unitOfWork.Suppliers.Update(existingSupplier);
-
-            await _unitOfWork.SaveAsync();
-
-            return true;
         }
 
         // =====================================
@@ -166,6 +194,7 @@ namespace SalesManagement.BLL.Services
         // Create Manual Debit / Credit Adjustment
         // =====================================
 
+
         public async Task<bool> CreateLedgerAdjustmentAsync(
             CreateSupplierLedgerAdjustmentDto request)
         {
@@ -187,29 +216,55 @@ namespace SalesManagement.BLL.Services
                 throw new ArgumentException(
                     "Description is required.");
 
-            var supplierExists = await _context.Suppliers
-                .AnyAsync(s => s.Id == request.SupplierId);
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync(
+                    System.Data.IsolationLevel.ReadCommitted);
 
-            if (!supplierExists)
-                return false;
-
-            var adjustment = new SupplierLedgerAdjustment
+            try
             {
-                SupplierId = request.SupplierId,
-                TransactionType = request.TransactionType,
-                Amount = request.Amount,
-                TransactionDate =
-                    request.TransactionDate ?? DateTime.Now,
-                ReferenceNumber = request.ReferenceNumber,
-                Description = request.Description.Trim()
-            };
+                // 1. Lock Supplier Row
+                var supplier = await _context.Suppliers
+                    .FromSqlInterpolated($@"
+                SELECT *
+                FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {request.SupplierId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
 
-            await _context.SupplierLedgerAdjustments.AddAsync(adjustment);
+                if (supplier == null)
+                {
+                    await transaction.RollbackAsync();
+                    return false;
+                }
 
-            await _context.SaveChangesAsync();
+                // 2. Create Ledger Adjustment
+                var adjustment = new SupplierLedgerAdjustment
+                {
+                    SupplierId = supplier.Id,
+                    TransactionType = request.TransactionType,
+                    Amount = request.Amount,
+                    TransactionDate =
+                        request.TransactionDate ?? DateTime.Now,
+                    ReferenceNumber = request.ReferenceNumber?.Trim(),
+                    Description = request.Description.Trim()
+                };
 
-            return true;
+                await _context.SupplierLedgerAdjustments.AddAsync(adjustment);
+
+                // 3. Save and Commit
+                await _context.SaveChangesAsync();
+
+                await transaction.CommitAsync();
+
+                return true;
+            }
+            catch
+            {
+                await transaction.RollbackAsync();
+                throw;
+            }
         }
+
 
         // =====================================
         // Get Supplier Ledger
@@ -434,11 +489,9 @@ namespace SalesManagement.BLL.Services
                 if (purchase == null)
                     continue;
 
-                // Amount adjusted against supplier's payable
                 decimal dueAdjustedAmount =
                     purchaseReturn.DueAdjustedAmount;
 
-                // Remaining amount after due adjustment
                 decimal remainingAmount = Math.Max(
                     0,
                     purchaseReturn.TotalReturnAmount
@@ -452,8 +505,6 @@ namespace SalesManagement.BLL.Services
                     ReferenceNumber =
                         $"{purchase.InvoiceNumber} / Return #{purchaseReturn.Id}",
                     Description = purchaseReturn.ReturnReason,
-
-                    // First reduce supplier outstanding due
                     PayableDecrease = dueAdjustedAmount
                 };
 
@@ -649,4 +700,3 @@ namespace SalesManagement.BLL.Services
         }
     }
 }
-    

@@ -378,6 +378,7 @@ namespace SalesManagement.BLL.Services
 
             try
             {
+                // Lock Sale row to prevent concurrent payment/return updates.
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
                         SELECT *
@@ -394,12 +395,27 @@ namespace SalesManagement.BLL.Services
 
                 await _context.Entry(sale).ReloadAsync();
 
-                if (sale.Status != 1)
+                // Allow payment for Active and Partially Returned sales.
+                if (sale.Status != 1 && sale.Status != 3)
                     throw new InvalidOperationException(
-                        "Payment cannot be added to an inactive sale.");
+                        "Payment cannot be added to a cancelled or fully returned sale.");
 
-                var dueAmount =
-                    sale.NetAmount - sale.PaidAmount;
+                // Calculate total due adjustment from previous returns.
+                var dueAdjustedAmount = await (
+                    from credit in _context.CustomerCreditTransactions
+                    join saleReturn in _context.SaleReturns
+                        on credit.SaleReturnId equals (int?)saleReturn.Id
+                    where saleReturn.SaleId == saleId
+                          && credit.TransactionType == 1
+                    select credit.Amount
+                ).SumAsync();
+
+                // Calculate actual outstanding due.
+                var dueAmount = Math.Max(
+                    0,
+                    sale.NetAmount -
+                    sale.PaidAmount -
+                    dueAdjustedAmount);
 
                 if (dueAmount <= 0)
                     throw new InvalidOperationException(
@@ -920,13 +936,15 @@ namespace SalesManagement.BLL.Services
                 sale.Status = allFullyReturned ? 4 : 3;
 
                 await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
 
+                // Load response before committing transaction.
                 var response = await GetReturnByIdAsync(saleReturn.Id);
 
                 if (response == null)
                     throw new InvalidOperationException(
-                        "Sale return was created but response could not be loaded.");
+                        "Sale return response could not be loaded.");
+
+                await transaction.CommitAsync();
 
                 return response;
             }

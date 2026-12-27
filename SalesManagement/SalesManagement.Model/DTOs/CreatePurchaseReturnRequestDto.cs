@@ -18,6 +18,7 @@ namespace SalesManagement.Model.DTOs
         public int SettlementType { get; set; }
 
         [Required]
+        [MinLength(3)]
         [MaxLength(500)]
         public string ReturnReason { get; set; } = string.Empty;
 

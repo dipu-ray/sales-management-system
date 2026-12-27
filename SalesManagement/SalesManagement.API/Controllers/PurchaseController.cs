@@ -16,15 +16,22 @@ namespace SalesManagement.API.Controllers
             _purchaseService = purchaseService;
         }
 
-        // GET: api/Purchase
+        // =====================================
+        // Get All Purchases
+        // =====================================
+
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var purchases = await _purchaseService.GetAllAsync();
+
             return Ok(purchases);
         }
 
-        // GET: api/Purchase/5
+        // =====================================
+        // Get Purchase By ID
+        // =====================================
+
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
         {
@@ -39,7 +46,10 @@ namespace SalesManagement.API.Controllers
             return Ok(purchase);
         }
 
-        // POST: api/Purchase
+        // =====================================
+        // Create Purchase
+        // =====================================
+
         [HttpPost]
         public async Task<IActionResult> Create(
             [FromBody] CreatePurchaseRequestDto request)
@@ -59,7 +69,10 @@ namespace SalesManagement.API.Controllers
             }
         }
 
-        // POST: api/Purchase/1/payment
+        // =====================================
+        // Add Purchase Payment
+        // =====================================
+
         [HttpPost("{purchaseId}/payment")]
         public async Task<IActionResult> AddPayment(
             int purchaseId,
@@ -91,7 +104,10 @@ namespace SalesManagement.API.Controllers
             }
         }
 
-        // POST: api/Purchase/1/cancel
+        // =====================================
+        // Cancel Purchase
+        // =====================================
+
         [HttpPost("{purchaseId}/cancel")]
         public async Task<IActionResult> Cancel(
             int purchaseId,
@@ -123,7 +139,10 @@ namespace SalesManagement.API.Controllers
             }
         }
 
-        // GET: api/Purchase/1/returns
+        // =====================================
+        // Get Purchase Returns By Purchase ID
+        // =====================================
+
         [HttpGet("{purchaseId}/returns")]
         public async Task<IActionResult> GetReturnsByPurchaseId(int purchaseId)
         {
@@ -139,19 +158,24 @@ namespace SalesManagement.API.Controllers
             }
             catch (ArgumentException ex)
             {
+                if (ex.Message == "Purchase not found.")
+                    return NotFound(new { message = ex.Message });
+
                 return BadRequest(new { message = ex.Message });
             }
         }
 
-        // POST: api/Purchase/return
+        // =====================================
+        // Create Purchase Return
+        // =====================================
+
         [HttpPost("return")]
         public async Task<IActionResult> CreateReturn(
             [FromBody] CreatePurchaseReturnRequestDto request)
         {
             try
             {
-                var purchaseReturn = await _purchaseService
-                    .CreateReturnAsync(request);
+                var purchaseReturn = await _purchaseService.CreateReturnAsync(request);
 
                 return Ok(new
                 {

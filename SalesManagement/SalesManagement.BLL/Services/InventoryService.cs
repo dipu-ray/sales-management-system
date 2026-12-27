@@ -188,7 +188,9 @@ namespace SalesManagement.BLL.Services
             }
             else
             {
-                openingStock = product.StockQuantity;
+                // New products start with zero stock.
+                // Historical opening stock must not depend on current stock.
+                openingStock = 0m;
             }
 
             var totalStockIn = transactions

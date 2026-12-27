@@ -1,5 +1,4 @@
-﻿
-namespace SalesManagement.Model.DTOs
+﻿namespace SalesManagement.Model.DTOs
 {
     public class PurchaseResponseDto
     {
@@ -25,11 +24,17 @@ namespace SalesManagement.Model.DTOs
         // Amount adjusted from existing supplier advance
         public decimal AdvanceAdjustedAmount { get; set; }
 
+        // Amount adjusted against outstanding due through purchase returns
+        public decimal ReturnDueAdjustedAmount { get; set; }
+
         // Cancelled Purchase হলে DueAmount 0 হবে
         public decimal DueAmount =>
             Status == 2
                 ? 0
-                : NetAmount - PaidAmount - AdvanceAdjustedAmount;
+                : NetAmount
+                    - PaidAmount
+                    - AdvanceAdjustedAmount
+                    - ReturnDueAdjustedAmount;
 
         public string? Notes { get; set; }
 

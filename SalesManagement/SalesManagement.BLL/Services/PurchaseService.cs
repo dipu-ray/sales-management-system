@@ -1,5 +1,4 @@
-﻿
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using SalesManagement.DAL.Data;
 using SalesManagement.DAL.Repositories;
 using SalesManagement.Model.DTOs;
@@ -423,9 +422,20 @@ namespace SalesManagement.BLL.Services
 
                 // 6. Calculate Current Due Amount
 
+                var previousReturnDueAdjustedAmount =
+                    await _context.PurchaseReturns
+                        .AsNoTracking()
+                        .Where(r => r.PurchaseId == purchase.Id)
+                        .SumAsync(r => (decimal?)r.DueAdjustedAmount) ?? 0m;
+
                 var dueAmount = purchase.NetAmount
                     - purchase.PaidAmount
-                    - purchase.AdvanceAdjustedAmount;
+                    - purchase.AdvanceAdjustedAmount
+                    - previousReturnDueAdjustedAmount;
+
+                if (dueAmount < 0)
+                    throw new InvalidOperationException(
+                        "Purchase due calculation is invalid.");
 
                 if (dueAmount <= 0)
                     throw new ArgumentException(
@@ -436,7 +446,6 @@ namespace SalesManagement.BLL.Services
                         $"Payment cannot exceed due amount: {dueAmount}.");
 
                 // 7. Create Purchase Payment
-
                 var payment = new PurchasePayment
                 {
                     PurchaseId = purchase.Id,
@@ -566,6 +575,19 @@ namespace SalesManagement.BLL.Services
                 if (purchase.Status != 1)
                     throw new ArgumentException(
                         "This purchase is already cancelled.");
+
+                // A purchase with return history cannot be cancelled.
+                // Returns have already reduced stock and adjusted the
+                // financial balance. Cancelling the full purchase afterward
+                // could reverse stock and payable more than once.
+
+                var hasReturnHistory = await _context.PurchaseReturns
+                    .AsNoTracking()
+                    .AnyAsync(r => r.PurchaseId == purchase.Id);
+
+                if (hasReturnHistory)
+                    throw new ArgumentException(
+                        "A purchase with return history cannot be cancelled.");
 
                 // 5. Calculate Remaining Due Amount
 
@@ -761,7 +783,6 @@ namespace SalesManagement.BLL.Services
         // =====================================
         // Create Purchase Return
         // =====================================
-
 
         public async Task<PurchaseReturnResponseDto> CreateReturnAsync(
             CreatePurchaseReturnRequestDto request)
@@ -1016,7 +1037,6 @@ namespace SalesManagement.BLL.Services
                 if (products.Count != productQuantities.Count)
                     throw new ArgumentException(
                         "One or more return products were not found.");
-
                 // =====================================
                 // 13. Validate Current Product Stock
                 // =====================================
@@ -1057,22 +1077,31 @@ namespace SalesManagement.BLL.Services
                         "Purchase return amount must be greater than zero.");
 
                 // =====================================
-                // 15. Calculate Supplier Due Adjustment
+                // 15. Calculate Purchase-Specific Due Adjustment
                 // =====================================
 
-                // Supplier Row Lock is still held.
-                // Get the latest supplier ledger inside this transaction.
+                // Previous returns may already have reduced this
+                // purchase's outstanding due. Do not use the supplier-wide
+                // ClosingPayable here because it may belong to another purchase.
 
-                var supplierLedger = await _supplierService.GetLedgerAsync(
-                    purchase.SupplierId);
+                var previousReturnDueAdjustedAmount =
+                    await _context.PurchaseReturns
+                        .AsNoTracking()
+                        .Where(r => r.PurchaseId == purchase.Id)
+                        .SumAsync(r => (decimal?)r.DueAdjustedAmount) ?? 0m;
 
-                if (supplierLedger == null)
-                    throw new ArgumentException(
-                        "Supplier ledger not found.");
+                var currentDueAmount = purchase.NetAmount
+                    - purchase.PaidAmount
+                    - purchase.AdvanceAdjustedAmount
+                    - previousReturnDueAdjustedAmount;
+
+                if (currentDueAmount < 0)
+                    throw new InvalidOperationException(
+                        "Purchase due calculation is invalid.");
 
                 var dueAdjustedAmount = Math.Min(
                     totalReturnAmount,
-                    Math.Max(0, supplierLedger.ClosingPayable));
+                    currentDueAmount);
 
                 var remainingSettlementAmount =
                     totalReturnAmount - dueAdjustedAmount;
@@ -1201,7 +1230,6 @@ namespace SalesManagement.BLL.Services
             }
         }
 
-
         // =====================================
         // Map Purchase Return To Response DTO
         // =====================================
@@ -1266,8 +1294,7 @@ namespace SalesManagement.BLL.Services
         // Map Purchase Entity To Response DTO
         // =====================================
 
-        private async Task<PurchaseResponseDto> MapPurchaseAsync(
-            Purchase purchase)
+        private async Task<PurchaseResponseDto> MapPurchaseAsync(Purchase purchase)
         {
             var supplierName = await _context.Suppliers
                 .AsNoTracking()
@@ -1292,6 +1319,12 @@ namespace SalesManagement.BLL.Services
                 }
             ).ToListAsync();
 
+            // Calculate total due adjustment from purchase returns
+            var returnDueAdjustedAmount = await _context.PurchaseReturns
+                .AsNoTracking()
+                .Where(r => r.PurchaseId == purchase.Id)
+                .SumAsync(r => (decimal?)r.DueAdjustedAmount) ?? 0m;
+
             return new PurchaseResponseDto
             {
                 Id = purchase.Id,
@@ -1303,8 +1336,8 @@ namespace SalesManagement.BLL.Services
                 Discount = purchase.Discount,
                 NetAmount = purchase.NetAmount,
                 PaidAmount = purchase.PaidAmount,
-                AdvanceAdjustedAmount =
-                    purchase.AdvanceAdjustedAmount,
+                AdvanceAdjustedAmount = purchase.AdvanceAdjustedAmount,
+                ReturnDueAdjustedAmount = returnDueAdjustedAmount,
                 Notes = purchase.Notes,
                 Status = purchase.Status,
                 Items = items
