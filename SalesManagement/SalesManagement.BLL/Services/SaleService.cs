@@ -77,7 +77,6 @@ namespace SalesManagement.BLL.Services
                 x => x.SaleId,
                 x => x.DueAdjustedAmount);
 
-            // Assign due adjustments to each Sale.
             foreach (var sale in sales)
             {
                 sale.DueAdjustedAmount =
@@ -145,7 +144,6 @@ namespace SalesManagement.BLL.Services
             if (sale == null)
                 return null;
 
-            // Get total due adjustment for this Sale.
             sale.DueAdjustedAmount = await (
                 from credit in _context.CustomerCreditTransactions.AsNoTracking()
                 join saleReturn in _context.SaleReturns.AsNoTracking()
@@ -298,6 +296,12 @@ namespace SalesManagement.BLL.Services
                 sale.NetAmount =
                     sale.TotalAmount - sale.Discount;
 
+                // Ensure SaleDate is valid.
+                if (sale.SaleDate == default)
+                {
+                    sale.SaleDate = DateTime.UtcNow;
+                }
+
                 sale.PaidAmount = 0;
                 sale.Status = 1;
                 sale.CancellationReason = null;
@@ -378,7 +382,6 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // Lock Sale row to prevent concurrent payment/return updates.
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
                         SELECT *
@@ -395,12 +398,10 @@ namespace SalesManagement.BLL.Services
 
                 await _context.Entry(sale).ReloadAsync();
 
-                // Allow payment for Active and Partially Returned sales.
                 if (sale.Status != 1 && sale.Status != 3)
                     throw new InvalidOperationException(
                         "Payment cannot be added to a cancelled or fully returned sale.");
 
-                // Calculate total due adjustment from previous returns.
                 var dueAdjustedAmount = await (
                     from credit in _context.CustomerCreditTransactions
                     join saleReturn in _context.SaleReturns
@@ -410,7 +411,6 @@ namespace SalesManagement.BLL.Services
                     select credit.Amount
                 ).SumAsync();
 
-                // Calculate actual outstanding due.
                 var dueAmount = Math.Max(
                     0,
                     sale.NetAmount -
@@ -624,6 +624,8 @@ namespace SalesManagement.BLL.Services
         // =====================================================
 
         // CREATE SALE RETURN
+
+        // CREATE SALE RETURN
         public async Task<SaleReturnResponseDto> CreateReturnAsync(
             CreateSaleReturnRequestDto request)
         {
@@ -645,6 +647,28 @@ namespace SalesManagement.BLL.Services
             if (request.PaymentMethod < 1 || request.PaymentMethod > 4)
                 throw new InvalidOperationException(
                     "Invalid payment method.");
+
+            if (request.RefundPaidAmount < 0)
+                throw new InvalidOperationException(
+                    "Refund amount cannot be negative.");
+
+            if (decimal.Round(
+                request.RefundPaidAmount,
+                2,
+                MidpointRounding.AwayFromZero) != request.RefundPaidAmount)
+            {
+                throw new InvalidOperationException(
+                    "Refund amount cannot have more than 2 decimal places.");
+            }
+
+            if (request.RefundPaidAmount > 0 &&
+                (!request.RefundPaymentMethod.HasValue ||
+                 request.RefundPaymentMethod < 1 ||
+                 request.RefundPaymentMethod > 4))
+            {
+                throw new InvalidOperationException(
+                    "A valid refund payment method is required when refund amount is greater than zero.");
+            }
 
             if (request.Items.Any(x =>
                 x.SaleDetailId <= 0 ||
@@ -670,12 +694,12 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // Lock Sale row.
+                // 1. Lock Sale
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
-                        SELECT *
-                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
-                        WHERE [Id] = {request.SaleId}")
+                SELECT *
+                FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {request.SaleId}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
@@ -686,6 +710,7 @@ namespace SalesManagement.BLL.Services
                     throw new InvalidOperationException(
                         "Only active or partially returned sales can be returned.");
 
+                // 2. Load Sale Details
                 var saleDetails = await _context.SaleDetails
                     .Where(x => x.SaleId == sale.Id)
                     .ToListAsync();
@@ -697,7 +722,7 @@ namespace SalesManagement.BLL.Services
                 var saleDetailDictionary = saleDetails
                     .ToDictionary(x => x.Id);
 
-                // Get previous returned quantities.
+                // 3. Get Previous Return Quantities
                 var previousReturns = await (
                     from detail in _context.SaleReturnDetails.AsNoTracking()
                     join previousReturn in _context.SaleReturns.AsNoTracking()
@@ -713,7 +738,7 @@ namespace SalesManagement.BLL.Services
                     x => x.SaleDetailId,
                     x => x.ReturnedQuantity);
 
-                // Validate returnable quantities.
+                // 4. Validate Return Quantities
                 foreach (var item in request.Items)
                 {
                     if (!saleDetailDictionary.TryGetValue(
@@ -737,7 +762,10 @@ namespace SalesManagement.BLL.Services
                     }
                 }
 
-                // Calculate return amount after proportional discount.
+                // =====================================================
+                // 5. DISCOUNT ALLOCATION
+                // =====================================================
+
                 decimal totalReturnAmount = 0;
 
                 var returnCalculations = new List<(
@@ -745,6 +773,78 @@ namespace SalesManagement.BLL.Services
                     SaleDetails Detail,
                     decimal TotalPrice)>();
 
+                // Allocate the original sale discount across sale details.
+                // Cumulative rounding prevents rounding differences
+                // from increasing the total allocated discount.
+                var orderedSaleDetails = saleDetails
+                    .OrderBy(x => x.Id)
+                    .ToList();
+
+                var detailDiscounts = new Dictionary<int, decimal>();
+
+                decimal cumulativeGrossAmount = 0;
+                decimal cumulativeAllocatedDiscount = 0;
+
+                for (int i = 0; i < orderedSaleDetails.Count; i++)
+                {
+                    var detail = orderedSaleDetails[i];
+
+                    decimal detailDiscount;
+
+                    if (i == orderedSaleDetails.Count - 1)
+                    {
+                        // Last detail receives the remaining discount.
+                        detailDiscount =
+                            sale.Discount - cumulativeAllocatedDiscount;
+                    }
+                    else
+                    {
+                        cumulativeGrossAmount += detail.TotalPrice;
+
+                        var cumulativeDiscountTarget = sale.TotalAmount > 0
+                            ? Math.Round(
+                                (cumulativeGrossAmount / sale.TotalAmount)
+                                * sale.Discount,
+                                2,
+                                MidpointRounding.AwayFromZero)
+                            : 0;
+
+                        detailDiscount =
+                            cumulativeDiscountTarget -
+                            cumulativeAllocatedDiscount;
+
+                        cumulativeAllocatedDiscount =
+                            cumulativeDiscountTarget;
+                    }
+
+                    if (detailDiscount < 0 ||
+                        detailDiscount > detail.TotalPrice)
+                    {
+                        throw new InvalidOperationException(
+                            "Invalid original discount allocation.");
+                    }
+
+                    detailDiscounts[detail.Id] = detailDiscount;
+                }
+
+                // Get discount already allocated through previous returns.
+                var previousDiscounts = await (
+                    from returnDetail in _context.SaleReturnDetails.AsNoTracking()
+                    join previousReturn in _context.SaleReturns.AsNoTracking()
+                        on returnDetail.SaleReturnId equals previousReturn.Id
+                    where previousReturn.SaleId == sale.Id
+                    group returnDetail by returnDetail.SaleDetailId into g
+                    select new
+                    {
+                        SaleDetailId = g.Key,
+                        AllocatedDiscount = g.Sum(x =>
+                            (x.UnitPrice * x.Quantity) - x.TotalPrice)
+                    }
+                ).ToDictionaryAsync(
+                    x => x.SaleDetailId,
+                    x => x.AllocatedDiscount);
+
+                // Calculate only the additional discount for this return.
                 foreach (var item in request.Items)
                 {
                     var detail = saleDetailDictionary[item.SaleDetailId];
@@ -752,14 +852,42 @@ namespace SalesManagement.BLL.Services
                     var grossAmount =
                         detail.UnitPrice * item.Quantity;
 
-                    var allocatedDiscount = sale.TotalAmount > 0
-                        ? Math.Round(
-                            (grossAmount / sale.TotalAmount) * sale.Discount,
-                            2,
-                            MidpointRounding.AwayFromZero)
-                        : 0;
+                    var previouslyReturnedQuantity =
+                        previousReturns.GetValueOrDefault(detail.Id);
 
-                    var returnAmount = grossAmount - allocatedDiscount;
+                    var cumulativeReturnedQuantity =
+                        previouslyReturnedQuantity + item.Quantity;
+
+                    var previouslyAllocatedDiscount =
+                        previousDiscounts.GetValueOrDefault(detail.Id);
+
+                    var totalDetailDiscount =
+                        detailDiscounts[detail.Id];
+
+                    // When the detail is fully returned, allocate its
+                    // complete original discount.
+                    var cumulativeDiscount =
+                        cumulativeReturnedQuantity >= detail.Quantity
+                        ? totalDetailDiscount
+                        : Math.Round(
+                            totalDetailDiscount *
+                            cumulativeReturnedQuantity /
+                            detail.Quantity,
+                            2,
+                            MidpointRounding.AwayFromZero);
+
+                    var currentAllocatedDiscount =
+                        cumulativeDiscount - previouslyAllocatedDiscount;
+
+                    if (currentAllocatedDiscount < 0 ||
+                        currentAllocatedDiscount > grossAmount)
+                    {
+                        throw new InvalidOperationException(
+                            "Invalid discount allocation for sale return.");
+                    }
+
+                    var returnAmount =
+                        grossAmount - currentAllocatedDiscount;
 
                     if (returnAmount <= 0)
                         throw new InvalidOperationException(
@@ -778,7 +906,10 @@ namespace SalesManagement.BLL.Services
                     2,
                     MidpointRounding.AwayFromZero);
 
-                // Calculate previous due adjustments for this sale.
+                // =====================================================
+                // 6. CUSTOMER DUE ADJUSTMENT
+                // =====================================================
+
                 var previousSaleReturnIds = _context.SaleReturns
                     .Where(x => x.SaleId == sale.Id)
                     .Select(x => x.Id);
@@ -799,11 +930,28 @@ namespace SalesManagement.BLL.Services
                     sale.PaidAmount -
                     previousDueAdjusted);
 
+                // First adjust customer's outstanding due.
                 var dueAdjustedAmount = Math.Min(
                     totalReturnAmount,
                     remainingDue);
 
-                // Lock affected normal-return products.
+                // Remaining return amount is the maximum refundable amount.
+                var maximumRefundableAmount = Math.Max(
+                    0,
+                    totalReturnAmount - dueAdjustedAmount);
+
+                // Actual refund cannot exceed maximum refundable amount.
+                if (request.RefundPaidAmount > maximumRefundableAmount)
+                {
+                    throw new InvalidOperationException(
+                        "Refund amount cannot exceed the maximum refundable amount. " +
+                        $"Maximum refundable amount: {maximumRefundableAmount:0.00}");
+                }
+
+                // =====================================================
+                // 7. LOCK PRODUCTS FOR NORMAL RETURNS
+                // =====================================================
+
                 var normalProductIds = returnCalculations
                     .Where(x => x.Item.Condition == 1)
                     .Select(x => x.Detail.ProductId)
@@ -817,9 +965,9 @@ namespace SalesManagement.BLL.Services
                 {
                     var product = await _context.Products
                         .FromSqlInterpolated($@"
-                            SELECT *
-                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
-                            WHERE [Id] = {productId}")
+                    SELECT *
+                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                    WHERE [Id] = {productId}")
                         .AsTracking()
                         .FirstOrDefaultAsync();
 
@@ -830,7 +978,10 @@ namespace SalesManagement.BLL.Services
                     lockedProducts.Add(productId, product);
                 }
 
-                // Create Sale Return.
+                // =====================================================
+                // 8. CREATE SALE RETURN
+                // =====================================================
+
                 var saleReturn = new SaleReturn
                 {
                     SaleId = sale.Id,
@@ -844,7 +995,10 @@ namespace SalesManagement.BLL.Services
                 await _context.SaleReturns.AddAsync(saleReturn);
                 await _context.SaveChangesAsync();
 
-                // Create return details.
+                // =====================================================
+                // 9. CREATE SALE RETURN DETAILS
+                // =====================================================
+
                 var returnDetails = new List<SaleReturnDetail>();
 
                 foreach (var calculation in returnCalculations)
@@ -866,7 +1020,10 @@ namespace SalesManagement.BLL.Services
                 await _context.SaleReturnDetails.AddRangeAsync(
                     returnDetails);
 
-                // Restore stock only for normal returned products.
+                // =====================================================
+                // 10. RESTORE STOCK AND CREATE INVENTORY LEDGER
+                // =====================================================
+
                 foreach (var group in returnCalculations
                     .Where(x => x.Item.Condition == 1)
                     .GroupBy(x => x.Detail.ProductId))
@@ -895,7 +1052,10 @@ namespace SalesManagement.BLL.Services
                         inventoryTransaction);
                 }
 
-                // Record Customer Due Adjustment.
+                // =====================================================
+                // 11. RECORD CUSTOMER DUE ADJUSTMENT
+                // =====================================================
+
                 if (dueAdjustedAmount > 0)
                 {
                     var creditTransaction =
@@ -914,7 +1074,37 @@ namespace SalesManagement.BLL.Services
                         creditTransaction);
                 }
 
-                // Update Sale Status.
+                // =====================================================
+                // 12. RECORD ACTUAL REFUND PAYMENT
+                // =====================================================
+
+                if (request.RefundPaidAmount > 0)
+                {
+                    var refundTransaction =
+                        new CustomerFinancialTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            TransactionType = 2,
+                            Amount = request.RefundPaidAmount,
+                            PaymentMethod = request.RefundPaymentMethod,
+                            TransactionDate = DateTime.UtcNow,
+                            ReferenceNumber = $"SR-{saleReturn.Id}",
+                            Description =
+                                $"Refund paid for Sale Return: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerFinancialTransactions.AddAsync(
+                        refundTransaction);
+                }
+
+                // Remaining refundable amount stays as customer advance.
+                // Sale Return is already credited in Customer Ledger.
+                // Therefore, no additional credit transaction is created.
+
+                // =====================================================
+                // 13. UPDATE SALE STATUS
+                // =====================================================
+
                 bool allFullyReturned = true;
 
                 foreach (var detail in saleDetails)
@@ -935,9 +1125,12 @@ namespace SalesManagement.BLL.Services
 
                 sale.Status = allFullyReturned ? 4 : 3;
 
+                // =====================================================
+                // 14. SAVE AND COMMIT
+                // =====================================================
+
                 await _context.SaveChangesAsync();
 
-                // Load response before committing transaction.
                 var response = await GetReturnByIdAsync(saleReturn.Id);
 
                 if (response == null)
@@ -954,6 +1147,7 @@ namespace SalesManagement.BLL.Services
                 throw;
             }
         }
+
 
         // GET ALL RETURNS BY SALE ID
         public async Task<IEnumerable<SaleReturnResponseDto>>
@@ -1024,7 +1218,6 @@ namespace SalesManagement.BLL.Services
             if (result == null)
                 return null;
 
-            // Calculate due adjustment recorded for this return.
             result.DueAdjustedAmount =
                 await _context.CustomerCreditTransactions
                     .Where(x =>

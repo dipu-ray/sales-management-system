@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using SalesManagement.BLL.Services;
 using SalesManagement.Model.Entities;
@@ -16,12 +17,20 @@ namespace SalesManagement.API.Controllers
             _customerService = customerService;
         }
 
+        // =====================================
+        // GET: api/Customers
+        // =====================================
+
         [HttpGet]
         public async Task<IActionResult> GetAll()
         {
             var customers = await _customerService.GetAllAsync();
             return Ok(customers);
         }
+
+        // =====================================
+        // GET: api/Customers/{id}
+        // =====================================
 
         [HttpGet("{id}")]
         public async Task<IActionResult> GetById(int id)
@@ -37,6 +46,51 @@ namespace SalesManagement.API.Controllers
             return Ok(customer);
         }
 
+        // =====================================
+        // GET: api/Customers/{id}/ledger
+        // =====================================
+
+        [HttpGet("{id}/ledger")]
+        public async Task<IActionResult> GetLedger(
+            int id,
+            [FromQuery] DateTime? fromDate = null,
+            [FromQuery] DateTime? toDate = null)
+        {
+            if (id <= 0)
+                return BadRequest("Invalid customer ID.");
+
+            if (fromDate.HasValue &&
+                toDate.HasValue &&
+                fromDate.Value.Date > toDate.Value.Date)
+            {
+                return BadRequest(
+                    "From date cannot be greater than To date."
+                );
+            }
+
+            try
+            {
+                var ledger = await _customerService.GetLedgerAsync(
+                    id,
+                    fromDate,
+                    toDate
+                );
+
+                if (ledger == null)
+                    return NotFound("Customer not found.");
+
+                return Ok(ledger);
+            }
+            catch (ArgumentException ex)
+            {
+                return BadRequest(ex.Message);
+            }
+        }
+
+        // =====================================
+        // POST: api/Customers
+        // =====================================
+
         [HttpPost]
         public async Task<IActionResult> Create(Customer customer)
         {
@@ -48,6 +102,10 @@ namespace SalesManagement.API.Controllers
                 customer
             );
         }
+
+        // =====================================
+        // PUT: api/Customers/{id}
+        // =====================================
 
         [HttpPut("{id}")]
         public async Task<IActionResult> Update(int id, Customer customer)
@@ -79,6 +137,10 @@ namespace SalesManagement.API.Controllers
                 );
             }
         }
+
+        // =====================================
+        // DELETE: api/Customers/{id}
+        // =====================================
 
         [HttpDelete("{id}")]
         public async Task<IActionResult> Delete(int id)

@@ -34,8 +34,9 @@ namespace SalesManagement.DAL.Data
         public DbSet<SaleReturnDetail> SaleReturnDetails { get; set; }
 
         public DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; set; }
-        public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
+        public DbSet<CustomerFinancialTransaction> CustomerFinancialTransactions { get; set; }
 
+        public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
         public DbSet<SupplierLedgerAdjustment> SupplierLedgerAdjustments { get; set; }
 
         public DbSet<Category> Categories { get; set; }
@@ -169,11 +170,9 @@ namespace SalesManagement.DAL.Data
                     .HasMaxLength(20)
                     .IsRequired();
 
-                // Unique Unit Name
                 entity.HasIndex(u => u.Name)
                     .IsUnique();
 
-                // Unique Unit Short Name
                 entity.HasIndex(u => u.ShortName)
                     .IsUnique();
 
@@ -334,9 +333,8 @@ namespace SalesManagement.DAL.Data
                 entity.Property(pr => pr.Notes)
                     .HasMaxLength(500);
 
-                modelBuilder.Entity<PurchaseReturn>()
-    .Property(pr => pr.DueAdjustedAmount)
-    .HasPrecision(18, 2);
+                entity.Property(pr => pr.DueAdjustedAmount)
+                    .HasPrecision(18, 2);
             });
 
 
@@ -434,6 +432,34 @@ namespace SalesManagement.DAL.Data
 
 
             // =====================================
+            // Customer Financial Transaction
+            // =====================================
+
+            modelBuilder.Entity<CustomerFinancialTransaction>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.Amount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.ReferenceNumber)
+                    .HasMaxLength(100);
+
+                entity.Property(x => x.Description)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(x => x.TransactionDate)
+                    .IsRequired();
+
+                entity.HasOne<Customer>()
+                    .WithMany()
+                    .HasForeignKey(x => x.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
             // SupplierCreditTransaction
             // =====================================
 
@@ -520,7 +546,6 @@ namespace SalesManagement.DAL.Data
                 .HasForeignKey(prd => prd.ProductId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-
             // Purchase -> PurchasePayment
             modelBuilder.Entity<PurchasePayment>()
                 .HasOne<Purchase>()
@@ -534,7 +559,6 @@ namespace SalesManagement.DAL.Data
                 .WithMany()
                 .HasForeignKey(sp => sp.SaleId)
                 .OnDelete(DeleteBehavior.Restrict);
-
 
             // Sale -> SaleReturn
             modelBuilder.Entity<SaleReturn>()
@@ -564,7 +588,6 @@ namespace SalesManagement.DAL.Data
                 .HasForeignKey(srd => srd.ProductId)
                 .OnDelete(DeleteBehavior.Restrict);
 
-
             // Customer -> CustomerCreditTransaction
             modelBuilder.Entity<CustomerCreditTransaction>()
                 .HasOne<Customer>()
@@ -578,7 +601,6 @@ namespace SalesManagement.DAL.Data
                 .WithMany()
                 .HasForeignKey(cct => cct.SaleReturnId)
                 .OnDelete(DeleteBehavior.Restrict);
-
 
             // Supplier -> SupplierCreditTransaction
             modelBuilder.Entity<SupplierCreditTransaction>()

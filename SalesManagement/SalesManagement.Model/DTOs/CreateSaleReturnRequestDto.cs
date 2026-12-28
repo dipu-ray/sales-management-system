@@ -14,6 +14,17 @@ namespace SalesManagement.Model.DTOs
         [Range(1, 4)]
         public int PaymentMethod { get; set; } = 1;
 
+        // Actual amount refunded to the customer.
+        // Any remaining amount will stay as customer advance.
+        [Range(typeof(decimal), "0", "9999999999999999")]
+        public decimal RefundPaidAmount { get; set; } = 0;
+
+        // Actual refund payment method:
+        // 1 = Cash, 2 = Bank, 3 = bKash, 4 = Nagad
+        // Required only when RefundPaidAmount > 0.
+        [Range(1, 4)]
+        public int? RefundPaymentMethod { get; set; }
+
         [Required]
         [StringLength(500, MinimumLength = 3)]
         public string ReturnReason { get; set; } = string.Empty;

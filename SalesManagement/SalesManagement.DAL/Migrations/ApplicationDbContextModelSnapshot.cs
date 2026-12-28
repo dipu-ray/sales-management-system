@@ -131,6 +131,46 @@ namespace SalesManagement.DAL.Migrations
                     b.ToTable("CustomerCreditTransactions");
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.CustomerFinancialTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int?>("PaymentMethod")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("TransactionDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TransactionType")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.ToTable("CustomerFinancialTransactions");
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.InventoryTransaction", b =>
                 {
                     b.Property<int>("Id")
@@ -820,6 +860,15 @@ namespace SalesManagement.DAL.Migrations
                         .WithMany()
                         .HasForeignKey("SaleReturnId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.CustomerFinancialTransaction", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.InventoryTransaction", b =>

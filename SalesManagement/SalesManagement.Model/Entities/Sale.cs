@@ -13,7 +13,7 @@ namespace SalesManagement.Model.Entities
         [Range(1, int.MaxValue)]
         public int CustomerId { get; set; }
 
-        public DateTime SaleDate { get; set; } = DateTime.Now;
+        public DateTime SaleDate { get; set; } = DateTime.UtcNow;
 
         [Range(typeof(decimal), "0", "9999999999999999")]
         public decimal TotalAmount { get; set; }
