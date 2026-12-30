@@ -9,7 +9,7 @@ namespace SalesManagement.Model.DTOs
         [Range(1, int.MaxValue)]
         public int PurchaseId { get; set; }
 
-        public DateTime? ReturnDate { get; set; }
+        public DateTimeOffset? ReturnDate { get; set; }
 
         // 1 = Refund
         // 2 = Supplier Credit / Advance

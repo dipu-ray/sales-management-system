@@ -13,6 +13,9 @@ namespace SalesManagement.Model.Entities
         [Range(1, int.MaxValue)]
         public int? PurchaseId { get; set; }
 
+        [Range(1, int.MaxValue)]
+        public int? PurchaseReturnId { get; set; }
+
         [Range(typeof(decimal), "0.01", "9999999999999999")]
         public decimal Amount { get; set; }
 

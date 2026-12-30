@@ -105,6 +105,42 @@ namespace SalesManagement.API.Controllers
         }
 
         // =====================================
+        // Get Purchase Payment History
+        // =====================================
+
+        [HttpGet("{purchaseId}/payments")]
+        public async Task<IActionResult> GetPaymentsByPurchaseId(
+            int purchaseId)
+        {
+            try
+            {
+                if (purchaseId <= 0)
+                    return BadRequest(new
+                    {
+                        message = "Invalid purchase ID."
+                    });
+
+                var payments = await _purchaseService
+                    .GetPaymentsByPurchaseIdAsync(purchaseId);
+
+                return Ok(payments);
+            }
+            catch (ArgumentException ex)
+            {
+                if (ex.Message == "Purchase not found.")
+                    return NotFound(new
+                    {
+                        message = ex.Message
+                    });
+
+                return BadRequest(new
+                {
+                    message = ex.Message
+                });
+            }
+        }
+
+        // =====================================
         // Cancel Purchase
         // =====================================
 

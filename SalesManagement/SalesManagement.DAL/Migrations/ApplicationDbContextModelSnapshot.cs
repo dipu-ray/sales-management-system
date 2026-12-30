@@ -750,6 +750,9 @@ namespace SalesManagement.DAL.Migrations
                     b.Property<int?>("PurchaseId")
                         .HasColumnType("int");
 
+                    b.Property<int?>("PurchaseReturnId")
+                        .HasColumnType("int");
+
                     b.Property<int>("SupplierId")
                         .HasColumnType("int");
 
@@ -764,6 +767,8 @@ namespace SalesManagement.DAL.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("PurchaseId");
+
+                    b.HasIndex("PurchaseReturnId");
 
                     b.HasIndex("SupplierId");
 
@@ -1038,6 +1043,11 @@ namespace SalesManagement.DAL.Migrations
                     b.HasOne("SalesManagement.Model.Entities.Purchase", null)
                         .WithMany()
                         .HasForeignKey("PurchaseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SalesManagement.Model.Entities.PurchaseReturn", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseReturnId")
                         .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("SalesManagement.Model.Entities.Supplier", null)

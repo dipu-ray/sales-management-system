@@ -471,6 +471,12 @@ namespace SalesManagement.DAL.Data
                 .Property(sct => sct.Description)
                 .HasMaxLength(500);
 
+            modelBuilder.Entity<SupplierCreditTransaction>()
+                .HasOne<PurchaseReturn>()
+                .WithMany()
+                .HasForeignKey(sct => sct.PurchaseReturnId)
+                .OnDelete(DeleteBehavior.Restrict);
+
 
             // =====================================
             // Foreign Key Relationships

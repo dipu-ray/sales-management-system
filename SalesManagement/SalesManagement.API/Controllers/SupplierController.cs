@@ -45,15 +45,15 @@ namespace SalesManagement.API.Controllers
         [HttpGet("{supplierId}/ledger")]
         public async Task<IActionResult> GetLedger(
             int supplierId,
-            [FromQuery] DateTime? fromDate = null,
-            [FromQuery] DateTime? toDate = null)
+            [FromQuery] DateOnly? fromDate = null,
+            [FromQuery] DateOnly? toDate = null)
         {
             if (supplierId <= 0)
                 return BadRequest("Invalid supplier ID.");
 
             if (fromDate.HasValue &&
                 toDate.HasValue &&
-                fromDate.Value.Date > toDate.Value.Date)
+                fromDate.Value > toDate.Value)
             {
                 return BadRequest(
                     "From date cannot be greater than To date.");
@@ -91,6 +91,9 @@ namespace SalesManagement.API.Controllers
 
             try
             {
+                // Generate one UTC timestamp and reuse it.
+                request.TransactionDate ??= DateTimeOffset.UtcNow;
+
                 var created =
                     await _supplierService.CreateLedgerAdjustmentAsync(request);
 
@@ -109,8 +112,7 @@ namespace SalesManagement.API.Controllers
                     transactionType,
                     amount = request.Amount,
                     referenceNumber = request.ReferenceNumber,
-                    transactionDate =
-                        request.TransactionDate ?? DateTime.Now
+                    transactionDate = request.TransactionDate.Value.UtcDateTime
                 });
             }
             catch (ArgumentException ex)

@@ -1,4 +1,5 @@
-﻿using SalesManagement.Model.DTOs;
+﻿
+using SalesManagement.Model.DTOs;
 
 namespace SalesManagement.BLL.Services
 {
@@ -25,5 +26,9 @@ namespace SalesManagement.BLL.Services
 
         Task<PurchaseReturnResponseDto> CreateReturnAsync(
             CreatePurchaseReturnRequestDto request);
+
+        // Purchase Payment History
+        Task<IEnumerable<PurchasePaymentResponseDto>>
+            GetPaymentsByPurchaseIdAsync(int purchaseId);
     }
 }

@@ -18,7 +18,7 @@ namespace SalesManagement.Model.DTOs
         [Range(typeof(decimal), "0.01", "999999999999")]
         public decimal Amount { get; set; }
 
-        public DateTime? TransactionDate { get; set; }
+        public DateTimeOffset? TransactionDate { get; set; }
 
         [MaxLength(100)]
         public string? ReferenceNumber { get; set; }

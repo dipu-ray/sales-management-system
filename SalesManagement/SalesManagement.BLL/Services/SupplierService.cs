@@ -194,7 +194,6 @@ namespace SalesManagement.BLL.Services
         // Create Manual Debit / Credit Adjustment
         // =====================================
 
-
         public async Task<bool> CreateLedgerAdjustmentAsync(
             CreateSupplierLedgerAdjustmentDto request)
         {
@@ -216,6 +215,24 @@ namespace SalesManagement.BLL.Services
                 throw new ArgumentException(
                     "Description is required.");
 
+            // =====================================
+            // Validate Transaction Date
+            // Past and current dates are allowed.
+            // Future dates are not allowed.
+            // =====================================
+
+            var nowUtc = DateTimeOffset.UtcNow;
+
+            var transactionDate =
+                request.TransactionDate?.ToUniversalTime()
+                ?? nowUtc;
+
+            if (transactionDate > nowUtc)
+            {
+                throw new ArgumentException(
+                    "Transaction date cannot be in the future.");
+            }
+
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
                     System.Data.IsolationLevel.ReadCommitted);
@@ -225,9 +242,9 @@ namespace SalesManagement.BLL.Services
                 // 1. Lock Supplier Row
                 var supplier = await _context.Suppliers
                     .FromSqlInterpolated($@"
-                SELECT *
-                FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
-                WHERE [Id] = {request.SupplierId}")
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {request.SupplierId}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
@@ -243,8 +260,7 @@ namespace SalesManagement.BLL.Services
                     SupplierId = supplier.Id,
                     TransactionType = request.TransactionType,
                     Amount = request.Amount,
-                    TransactionDate =
-                        request.TransactionDate ?? DateTime.Now,
+                    TransactionDate = transactionDate.UtcDateTime,
                     ReferenceNumber = request.ReferenceNumber?.Trim(),
                     Description = request.Description.Trim()
                 };
@@ -265,22 +281,22 @@ namespace SalesManagement.BLL.Services
             }
         }
 
-
         // =====================================
         // Get Supplier Ledger
+        // Bangladesh Business Time (UTC+6)
         // =====================================
 
         public async Task<SupplierLedgerResponseDto?> GetLedgerAsync(
             int supplierId,
-            DateTime? fromDate = null,
-            DateTime? toDate = null)
+            DateOnly? fromDate = null,
+            DateOnly? toDate = null)
         {
             if (supplierId <= 0)
                 throw new ArgumentException("Invalid supplier ID.");
 
             if (fromDate.HasValue &&
                 toDate.HasValue &&
-                fromDate.Value.Date > toDate.Value.Date)
+                fromDate.Value > toDate.Value)
             {
                 throw new ArgumentException(
                     "From date cannot be greater than To date.");
@@ -293,13 +309,20 @@ namespace SalesManagement.BLL.Services
             if (supplier == null)
                 return null;
 
-            DateTime startDate =
-                fromDate?.Date ?? DateTime.MinValue;
+            // Bangladesh Business Time (UTC+6)
+            var bangladeshTimeOffset = TimeSpan.FromHours(6);
 
-            DateTime endDateExclusive =
-                toDate.HasValue
-                    ? toDate.Value.Date.AddDays(1)
-                    : DateTime.MaxValue;
+            DateTime startDateUtc = fromDate.HasValue
+                ? new DateTimeOffset(
+                    fromDate.Value.ToDateTime(TimeOnly.MinValue),
+                    bangladeshTimeOffset).UtcDateTime
+                : DateTime.MinValue;
+
+            DateTime endDateExclusiveUtc = toDate.HasValue
+                ? new DateTimeOffset(
+                    toDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue),
+                    bangladeshTimeOffset).UtcDateTime
+                : DateTime.MaxValue;
 
             // =====================================
             // Load Purchases
@@ -354,6 +377,7 @@ namespace SalesManagement.BLL.Services
                 {
                     TransactionDate = purchase.PurchaseDate,
                     Priority = 1,
+                    SourceId = purchase.Id,
                     TransactionType = "Purchase",
                     ReferenceNumber = purchase.InvoiceNumber,
                     Description = "Purchase created",
@@ -367,6 +391,7 @@ namespace SalesManagement.BLL.Services
                     {
                         TransactionDate = purchase.PurchaseDate,
                         Priority = 2,
+                        SourceId = purchase.Id,
                         TransactionType = "Purchase Advance Adjusted",
                         ReferenceNumber = purchase.InvoiceNumber,
                         Description =
@@ -389,6 +414,7 @@ namespace SalesManagement.BLL.Services
                     {
                         TransactionDate = payment.PaymentDate,
                         Priority = 3,
+                        SourceId = payment.Id,
                         TransactionType = "Supplier Payment",
                         ReferenceNumber = purchase.InvoiceNumber,
                         Description = payment.Notes
@@ -419,6 +445,7 @@ namespace SalesManagement.BLL.Services
                         {
                             TransactionDate = cancellationDate,
                             Priority = 4,
+                            SourceId = purchase.Id,
                             TransactionType = "Purchase Cancellation",
                             ReferenceNumber = purchase.InvoiceNumber,
                             Description = purchase.CancellationReason
@@ -434,6 +461,7 @@ namespace SalesManagement.BLL.Services
                         {
                             TransactionDate = cancellationDate,
                             Priority = 5,
+                            SourceId = purchase.Id,
                             TransactionType = "Purchase Advance Restored",
                             ReferenceNumber = purchase.InvoiceNumber,
                             Description =
@@ -451,6 +479,7 @@ namespace SalesManagement.BLL.Services
                         {
                             TransactionDate = cancellationDate,
                             Priority = 6,
+                            SourceId = purchase.Id,
                             TransactionType = "Supplier Refund",
                             ReferenceNumber = purchase.InvoiceNumber,
                             Description =
@@ -467,6 +496,7 @@ namespace SalesManagement.BLL.Services
                         {
                             TransactionDate = cancellationDate,
                             Priority = 6,
+                            SourceId = purchase.Id,
                             TransactionType = "Supplier Advance",
                             ReferenceNumber = purchase.InvoiceNumber,
                             Description =
@@ -501,6 +531,7 @@ namespace SalesManagement.BLL.Services
                 {
                     TransactionDate = purchaseReturn.ReturnDate,
                     Priority = 7,
+                    SourceId = purchaseReturn.Id,
                     TransactionType = "Purchase Return",
                     ReferenceNumber =
                         $"{purchase.InvoiceNumber} / Return #{purchaseReturn.Id}",
@@ -532,6 +563,7 @@ namespace SalesManagement.BLL.Services
                 {
                     TransactionDate = adjustment.TransactionDate,
                     Priority = 8,
+                    SourceId = adjustment.Id,
                     TransactionType =
                         adjustment.TransactionType == 1
                             ? "Manual Debit"
@@ -543,11 +575,15 @@ namespace SalesManagement.BLL.Services
 
                 if (adjustment.TransactionType == 1)
                 {
+                    // Manual Debit increases supplier payable.
                     ledgerEvent.PayableIncrease = adjustment.Amount;
                 }
                 else if (adjustment.TransactionType == 2)
                 {
-                    ledgerEvent.PayableDecrease = adjustment.Amount;
+                    // Manual Credit is applied dynamically:
+                    // 1. Reduce payable.
+                    // 2. Convert excess amount into supplier advance.
+                    ledgerEvent.ManualCreditAmount = adjustment.Amount;
                 }
 
                 events.Add(ledgerEvent);
@@ -558,9 +594,10 @@ namespace SalesManagement.BLL.Services
             // =====================================
 
             var orderedEvents = events
-                .Where(e => e.TransactionDate < endDateExclusive)
+                .Where(e => e.TransactionDate < endDateExclusiveUtc)
                 .OrderBy(e => e.TransactionDate)
                 .ThenBy(e => e.Priority)
+                .ThenBy(e => e.SourceId)
                 .ToList();
 
             // =====================================
@@ -579,14 +616,13 @@ namespace SalesManagement.BLL.Services
 
             foreach (var item in orderedEvents)
             {
-                if (item.TransactionDate.Date >= startDate)
+                if (item.TransactionDate >= startDateUtc)
                     break;
 
-                payableBalance += item.PayableIncrease;
-                payableBalance -= item.PayableDecrease;
-
-                advanceBalance += item.AdvanceIncrease;
-                advanceBalance -= item.AdvanceDecrease;
+                ApplyLedgerEvent(
+                    item,
+                    ref payableBalance,
+                    ref advanceBalance);
             }
 
             decimal periodOpeningPayable = payableBalance;
@@ -606,14 +642,13 @@ namespace SalesManagement.BLL.Services
 
             foreach (var item in orderedEvents)
             {
-                if (item.TransactionDate.Date < startDate)
+                if (item.TransactionDate < startDateUtc)
                     continue;
 
-                payableBalance += item.PayableIncrease;
-                payableBalance -= item.PayableDecrease;
-
-                advanceBalance += item.AdvanceIncrease;
-                advanceBalance -= item.AdvanceDecrease;
+                ApplyLedgerEvent(
+                    item,
+                    ref payableBalance,
+                    ref advanceBalance);
 
                 if (item.TransactionType == "Purchase")
                     totalPurchaseDue += item.PayableIncrease;
@@ -673,6 +708,43 @@ namespace SalesManagement.BLL.Services
         }
 
         // =====================================
+        // Apply Ledger Event
+        // =====================================
+
+        private static void ApplyLedgerEvent(
+            LedgerEvent item,
+            ref decimal payableBalance,
+            ref decimal advanceBalance)
+        {
+            // Apply normal payable changes
+            payableBalance += item.PayableIncrease;
+            payableBalance -= item.PayableDecrease;
+
+            // Apply normal advance changes
+            advanceBalance += item.AdvanceIncrease;
+            advanceBalance -= item.AdvanceDecrease;
+
+            // Manual Credit:
+            // First reduce payable, then create advance.
+            if (item.ManualCreditAmount > 0)
+            {
+                decimal appliedToPayable = Math.Min(
+                    item.ManualCreditAmount,
+                    Math.Max(0m, payableBalance));
+
+                decimal excessAdvance =
+                    item.ManualCreditAmount - appliedToPayable;
+
+                payableBalance -= appliedToPayable;
+                advanceBalance += excessAdvance;
+
+                // Store actual applied amounts for ledger response.
+                item.PayableDecrease += appliedToPayable;
+                item.AdvanceIncrease += excessAdvance;
+            }
+        }
+
+        // =====================================
         // Internal Ledger Event
         // =====================================
 
@@ -681,6 +753,9 @@ namespace SalesManagement.BLL.Services
             public DateTime TransactionDate { get; set; }
 
             public int Priority { get; set; }
+
+            // Stable source entity ID for deterministic sorting
+            public int SourceId { get; set; }
 
             public string TransactionType { get; set; } = string.Empty;
 
@@ -697,6 +772,10 @@ namespace SalesManagement.BLL.Services
             public decimal AdvanceDecrease { get; set; }
 
             public decimal RefundReceived { get; set; }
+
+            // Original manual credit amount.
+            // Applied dynamically during chronological ledger calculation.
+            public decimal ManualCreditAmount { get; set; }
         }
     }
 }

@@ -12,7 +12,9 @@ namespace SalesManagement.Model.DTOs
         [Range(1, int.MaxValue)]
         public int SupplierId { get; set; }
 
-        public DateTime PurchaseDate { get; set; } = DateTime.Now;
+        // Purchase date with timezone offset.
+        // Example: 2026-12-29T15:00:00+06:00
+        public DateTimeOffset PurchaseDate { get; set; } = DateTimeOffset.Now;
 
         [Range(typeof(decimal), "0", "9999999999999999")]
         public decimal Discount { get; set; } = 0;

@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.EntityFrameworkCore;
 using SalesManagement.DAL.Data;
 using SalesManagement.DAL.Repositories;
 using SalesManagement.Model.DTOs;
@@ -77,6 +78,10 @@ namespace SalesManagement.BLL.Services
             if (request.SupplierId <= 0)
                 throw new ArgumentException(
                     "Valid supplier is required.");
+
+            if (request.PurchaseDate == default)
+                throw new ArgumentException(
+                    "Valid purchase date is required.");
 
             if (request.Items == null || !request.Items.Any())
                 throw new ArgumentException(
@@ -210,7 +215,10 @@ namespace SalesManagement.BLL.Services
                 {
                     InvoiceNumber = invoiceNumber,
                     SupplierId = request.SupplierId,
-                    PurchaseDate = request.PurchaseDate,
+
+                    // Convert timezone-aware input to UTC before saving.
+                    PurchaseDate = request.PurchaseDate.UtcDateTime,
+
                     TotalAmount = totalAmount,
                     Discount = request.Discount,
                     NetAmount = netAmount,
@@ -267,6 +275,7 @@ namespace SalesManagement.BLL.Services
                         inventoryTransaction);
                 }
 
+
                 // 8. Record Actual Supplier Payment
 
                 if (request.PaidAmount > 0)
@@ -297,6 +306,7 @@ namespace SalesManagement.BLL.Services
                     await _context.SupplierCreditTransactions.AddAsync(
                         paymentTransaction);
                 }
+
 
                 // 9. Record Remaining Supplier Payable
 
@@ -446,6 +456,7 @@ namespace SalesManagement.BLL.Services
                         $"Payment cannot exceed due amount: {dueAmount}.");
 
                 // 7. Create Purchase Payment
+
                 var payment = new PurchasePayment
                 {
                     PurchaseId = purchase.Id,
@@ -577,9 +588,6 @@ namespace SalesManagement.BLL.Services
                         "This purchase is already cancelled.");
 
                 // A purchase with return history cannot be cancelled.
-                // Returns have already reduced stock and adjusted the
-                // financial balance. Cancelling the full purchase afterward
-                // could reverse stock and payable more than once.
 
                 var hasReturnHistory = await _context.PurchaseReturns
                     .AsNoTracking()
@@ -810,7 +818,7 @@ namespace SalesManagement.BLL.Services
                 throw new ArgumentException(
                     "At least one return item is required.");
 
-            var returnDate = request.ReturnDate ?? DateTime.UtcNow;
+            var returnDate = request.ReturnDate?.UtcDateTime ?? DateTime.UtcNow;
 
             if (returnDate > DateTime.UtcNow.AddMinutes(5))
                 throw new ArgumentException(
@@ -892,9 +900,9 @@ namespace SalesManagement.BLL.Services
 
                 var supplier = await _context.Suppliers
                     .FromSqlInterpolated($@"
-                SELECT *
-                FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
-                WHERE [Id] = {supplierId.Value}")
+                        SELECT *
+                        FROM [Suppliers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {supplierId.Value}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
@@ -908,9 +916,9 @@ namespace SalesManagement.BLL.Services
 
                 var purchase = await _context.Purchases
                     .FromSqlInterpolated($@"
-                SELECT *
-                FROM [Purchases] WITH (UPDLOCK, HOLDLOCK)
-                WHERE [Id] = {request.PurchaseId}")
+                        SELECT *
+                        FROM [Purchases] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {request.PurchaseId}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
@@ -955,10 +963,6 @@ namespace SalesManagement.BLL.Services
                 // =====================================
                 // 9. Check Previously Returned Quantities
                 // =====================================
-
-                // This query executes after acquiring the Purchase
-                // Row Lock. Concurrent returns for this Purchase
-                // must wait until the current transaction completes.
 
                 var previousReturns = await _context.PurchaseReturnDetails
                     .AsNoTracking()
@@ -1024,9 +1028,9 @@ namespace SalesManagement.BLL.Services
                 {
                     var product = await _context.Products
                         .FromSqlInterpolated($@"
-                    SELECT *
-                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
-                    WHERE [Id] = {productId}")
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
                         .AsTracking()
                         .FirstOrDefaultAsync();
 
@@ -1037,6 +1041,7 @@ namespace SalesManagement.BLL.Services
                 if (products.Count != productQuantities.Count)
                     throw new ArgumentException(
                         "One or more return products were not found.");
+
                 // =====================================
                 // 13. Validate Current Product Stock
                 // =====================================
@@ -1079,10 +1084,6 @@ namespace SalesManagement.BLL.Services
                 // =====================================
                 // 15. Calculate Purchase-Specific Due Adjustment
                 // =====================================
-
-                // Previous returns may already have reduced this
-                // purchase's outstanding due. Do not use the supplier-wide
-                // ClosingPayable here because it may belong to another purchase.
 
                 var previousReturnDueAdjustedAmount =
                     await _context.PurchaseReturns
@@ -1189,25 +1190,18 @@ namespace SalesManagement.BLL.Services
 
                 if (remainingSettlementAmount > 0)
                 {
-                    var supplierTransaction =
-                        new SupplierCreditTransaction
-                        {
-                            SupplierId = purchase.SupplierId,
-                            PurchaseId = purchase.Id,
-                            Amount = remainingSettlementAmount,
-
-                            // 4 = Supplier Refund Received
-                            // 5 = Supplier Advance Created
-                            TransactionType =
-                                request.SettlementType == 1 ? 4 : 5,
-
-                            TransactionDate = DateTime.UtcNow,
-
-                            Description =
-                                request.SettlementType == 1
-                                ? $"Refund received for purchase return #{purchase.InvoiceNumber}"
-                                : $"Supplier advance created from purchase return #{purchase.InvoiceNumber}"
-                        };
+                    var supplierTransaction = new SupplierCreditTransaction
+                    {
+                        SupplierId = purchase.SupplierId,
+                        PurchaseId = purchase.Id,
+                        PurchaseReturnId = purchaseReturn.Id,
+                        Amount = remainingSettlementAmount,
+                        TransactionType = request.SettlementType == 1 ? 4 : 5,
+                        TransactionDate = returnDate,
+                        Description = request.SettlementType == 1
+                            ? $"Refund received for purchase return #{purchase.InvoiceNumber}"
+                            : $"Supplier advance created from purchase return #{purchase.InvoiceNumber}"
+                    };
 
                     await _context.SupplierCreditTransactions.AddAsync(
                         supplierTransaction);
@@ -1228,6 +1222,48 @@ namespace SalesManagement.BLL.Services
                 await transaction.RollbackAsync();
                 throw;
             }
+        }
+
+        // =====================================
+        // Get Purchase Payment History
+        // =====================================
+
+        public async Task<IEnumerable<PurchasePaymentResponseDto>>
+            GetPaymentsByPurchaseIdAsync(int purchaseId)
+        {
+            if (purchaseId <= 0)
+                throw new ArgumentException(
+                    "Invalid purchase ID.");
+
+            // 1. Check Purchase Exists
+
+            var purchaseExists = await _context.Purchases
+                .AsNoTracking()
+                .AnyAsync(p => p.Id == purchaseId);
+
+            if (!purchaseExists)
+                throw new ArgumentException(
+                    "Purchase not found.");
+
+            // 2. Get Payment History
+
+            var payments = await _context.PurchasePayments
+                .AsNoTracking()
+                .Where(p => p.PurchaseId == purchaseId)
+                .OrderByDescending(p => p.PaymentDate)
+                .ThenByDescending(p => p.Id)
+                .Select(p => new PurchasePaymentResponseDto
+                {
+                    Id = p.Id,
+                    PurchaseId = p.PurchaseId,
+                    Amount = p.Amount,
+                    PaymentMethod = p.PaymentMethod,
+                    PaymentDate = p.PaymentDate,
+                    Notes = p.Notes
+                })
+                .ToListAsync();
+
+            return payments;
         }
 
         // =====================================
@@ -1294,7 +1330,8 @@ namespace SalesManagement.BLL.Services
         // Map Purchase Entity To Response DTO
         // =====================================
 
-        private async Task<PurchaseResponseDto> MapPurchaseAsync(Purchase purchase)
+        private async Task<PurchaseResponseDto> MapPurchaseAsync(
+            Purchase purchase)
         {
             var supplierName = await _context.Suppliers
                 .AsNoTracking()
@@ -1320,6 +1357,7 @@ namespace SalesManagement.BLL.Services
             ).ToListAsync();
 
             // Calculate total due adjustment from purchase returns
+
             var returnDueAdjustedAmount = await _context.PurchaseReturns
                 .AsNoTracking()
                 .Where(r => r.PurchaseId == purchase.Id)
