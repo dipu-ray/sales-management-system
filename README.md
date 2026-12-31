@@ -32,15 +32,6 @@ The goal of this phase was to connect the existing **Liquid Glass frontend** to 
 | Backend | ASP.NET Core Web API (.NET 10) |
 | Database | SQL Server |
 
-## 🏗 Architecture
-
-```mermaid
-flowchart LR
-    A["🌐 Browser<br/>HTML + JavaScript"] -- "fetch() JSON" --> B["⚙️ ASP.NET Core API<br/>localhost:7212/api"]
-    B -- "business rules" --> C[("🗄️ SQL Server")]
-    C --> B --> A
-```
-
 ## 🎨 UI and Design
 
 The **Liquid Glass design was fully preserved** during API integration.
