@@ -91,15 +91,6 @@ SalesManagement.UI/
 | Dynamic KPI cards | ✅ Implemented |
 | Weekly Sales chart | ✅ Implemented |
 
-## 📌 Development Guidelines
-
-- **Preserve** the current Liquid Glass frontend design and **do not reuse** the old one.
-- Keep **frontend and backend responsibilities separate**.
-- **Maintain existing API routes** unless changes are necessary.
-- **Test every API operation** before calling a module complete.
-- **Avoid unnecessary changes** to existing HTML and CSS.
-- Continue development **one file at a time**.
-
 <img src="docs/divider.svg" width="100%" alt=""/>
 
 <div align="center"><sub>Sales Management System · Built with ASP.NET Core, SQL Server and a Liquid Glass UI</sub></div>
