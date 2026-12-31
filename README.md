@@ -39,8 +39,6 @@ The **Liquid Glass design was fully preserved** during API integration.
 | Retained | Retained |
 |----------|----------|
 | Liquid Glass UI | Glass cards |
-| Ambient background effects | Modal designs |
-| Responsive navbar | Toast notifications |
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
