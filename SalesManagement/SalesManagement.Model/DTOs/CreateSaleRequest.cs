@@ -17,6 +17,10 @@ namespace SalesManagement.Model.DTOs
         [Range(typeof(decimal), "0", "9999999999999999")]
         public decimal Discount { get; set; }
 
+        // Amount to adjust from Customer Advance Wallet
+        [Range(typeof(decimal), "0", "9999999999999999")]
+        public decimal AdvanceAmount { get; set; } = 0;
+
         [StringLength(500)]
         public string? Notes { get; set; }
 

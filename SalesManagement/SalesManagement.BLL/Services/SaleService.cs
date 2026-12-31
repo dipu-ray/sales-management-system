@@ -33,6 +33,7 @@ namespace SalesManagement.BLL.Services
             return await _unitOfWork.Sales.GetByIdAsync(id);
         }
 
+
         // GET ALL SALES WITH CUSTOMER AND PRODUCT DETAILS
         public async Task<IEnumerable<SaleResponseDto>> GetAllWithDetailsAsync()
         {
@@ -60,6 +61,20 @@ namespace SalesManagement.BLL.Services
 
             var saleIds = sales.Select(s => s.Id).ToList();
 
+            // Get wallet advance adjusted against each sale.
+            var advanceAdjustments = await _context.SaleAdvanceAdjustments
+                .AsNoTracking()
+                .Where(x => saleIds.Contains(x.SaleId))
+                .GroupBy(x => x.SaleId)
+                .Select(g => new
+                {
+                    SaleId = g.Key,
+                    AdvanceAdjustedAmount = g.Sum(x => x.Amount)
+                })
+                .ToDictionaryAsync(
+                    x => x.SaleId,
+                    x => x.AdvanceAdjustedAmount);
+
             // Get due adjustments from Sale Returns.
             var dueAdjustments = await (
                 from credit in _context.CustomerCreditTransactions.AsNoTracking()
@@ -79,10 +94,14 @@ namespace SalesManagement.BLL.Services
 
             foreach (var sale in sales)
             {
+                sale.AdvanceAdjustedAmount =
+                    advanceAdjustments.GetValueOrDefault(sale.Id);
+
                 sale.DueAdjustedAmount =
                     dueAdjustments.GetValueOrDefault(sale.Id);
             }
 
+            // Get sale items.
             var items = await (
                 from detail in _context.SaleDetails.AsNoTracking()
                 join product in _context.Products.AsNoTracking()
@@ -115,6 +134,8 @@ namespace SalesManagement.BLL.Services
             return sales;
         }
 
+
+
         // GET SINGLE SALE WITH FULL DETAILS
         public async Task<SaleResponseDto?> GetDetailsByIdAsync(int id)
         {
@@ -144,6 +165,14 @@ namespace SalesManagement.BLL.Services
             if (sale == null)
                 return null;
 
+            // Get wallet advance adjusted against this sale.
+            sale.AdvanceAdjustedAmount =
+                await _context.SaleAdvanceAdjustments
+                    .AsNoTracking()
+                    .Where(x => x.SaleId == id)
+                    .SumAsync(x => (decimal?)x.Amount) ?? 0;
+
+            // Get due adjustment from sale returns.
             sale.DueAdjustedAmount = await (
                 from credit in _context.CustomerCreditTransactions.AsNoTracking()
                 join saleReturn in _context.SaleReturns.AsNoTracking()
@@ -153,6 +182,7 @@ namespace SalesManagement.BLL.Services
                 select credit.Amount
             ).SumAsync();
 
+            // Get sale items.
             sale.Items = await (
                 from detail in _context.SaleDetails.AsNoTracking()
                 join product in _context.Products.AsNoTracking()
@@ -173,10 +203,12 @@ namespace SalesManagement.BLL.Services
             return sale;
         }
 
+
         // ADD SALE WITH DETAILS, STOCK UPDATE AND INVENTORY LEDGER
         public async Task AddWithDetailsAsync(
-            Sale sale,
-            List<SaleDetails> saleDetails)
+    Sale sale,
+    List<SaleDetails> saleDetails,
+    decimal advanceAmount)
         {
             if (sale == null)
                 throw new InvalidOperationException(
@@ -190,25 +222,19 @@ namespace SalesManagement.BLL.Services
                 throw new InvalidOperationException(
                     "Invoice number is required.");
 
-            sale.InvoiceNumber = sale.InvoiceNumber.Trim();
-
-            var invoiceExists = await _context.Sales
-                .AnyAsync(s => s.InvoiceNumber == sale.InvoiceNumber);
-
-            if (invoiceExists)
-                throw new DuplicateInvoiceException(
-                    sale.InvoiceNumber);
-
             if (sale.CustomerId <= 0)
                 throw new InvalidOperationException(
                     "Please select a valid customer.");
 
-            var customerExists = await _context.Customers
-                .AnyAsync(c => c.Id == sale.CustomerId);
-
-            if (!customerExists)
+            if (advanceAmount < 0)
                 throw new InvalidOperationException(
-                    $"Customer ID {sale.CustomerId} not found.");
+                    "Advance amount cannot be negative.");
+
+            if (decimal.Round(advanceAmount, 2) != advanceAmount)
+                throw new InvalidOperationException(
+                    "Advance amount cannot have more than 2 decimal places.");
+
+            sale.InvoiceNumber = sale.InvoiceNumber.Trim();
 
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
@@ -216,9 +242,30 @@ namespace SalesManagement.BLL.Services
 
             try
             {
+                var invoiceExists = await _context.Sales
+                    .AnyAsync(s => s.InvoiceNumber == sale.InvoiceNumber);
+
+                if (invoiceExists)
+                    throw new DuplicateInvoiceException(
+                        sale.InvoiceNumber);
+
+                // Lock customer row to prevent concurrent wallet changes.
+                var customer = await _context.Customers
+                    .FromSqlInterpolated($@"
+                SELECT *
+                FROM [Customers] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {sale.CustomerId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (customer == null)
+                    throw new InvalidOperationException(
+                        $"Customer ID {sale.CustomerId} not found.");
+
                 var productIds = saleDetails
                     .Select(x => x.ProductId)
                     .Distinct()
+                    .OrderBy(x => x)
                     .ToList();
 
                 if (productIds.Any(id => id <= 0))
@@ -227,13 +274,13 @@ namespace SalesManagement.BLL.Services
 
                 var products = new Dictionary<int, Product>();
 
-                foreach (var productId in productIds.OrderBy(id => id))
+                foreach (var productId in productIds)
                 {
                     var product = await _context.Products
                         .FromSqlInterpolated($@"
-                            SELECT *
-                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
-                            WHERE [Id] = {productId}")
+                    SELECT *
+                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                    WHERE [Id] = {productId}")
                         .AsTracking()
                         .FirstOrDefaultAsync();
 
@@ -247,11 +294,12 @@ namespace SalesManagement.BLL.Services
                         throw new InvalidOperationException(
                             "Product quantity must be greater than zero.");
 
-                    if (!products.ContainsKey(detail.ProductId))
+                    if (!products.TryGetValue(
+                        detail.ProductId, out var product))
+                    {
                         throw new InvalidOperationException(
                             $"Product ID {detail.ProductId} not found.");
-
-                    var product = products[detail.ProductId];
+                    }
 
                     if (!product.IsActive)
                         throw new InvalidOperationException(
@@ -296,11 +344,57 @@ namespace SalesManagement.BLL.Services
                 sale.NetAmount =
                     sale.TotalAmount - sale.Discount;
 
-                // Ensure SaleDate is valid.
-                if (sale.SaleDate == default)
+                if (advanceAmount > sale.NetAmount)
+                    throw new InvalidOperationException(
+                        "Advance amount cannot exceed sale net amount.");
+
+                // Calculate current wallet balance.
+                var walletTransactions = await _context.CustomerAdvanceTransactions
+                    .Where(x => x.CustomerId == sale.CustomerId)
+                    .Select(x => new
+                    {
+                        x.TransactionType,
+                        x.Amount
+                    })
+                    .ToListAsync();
+
+                decimal availableBalance = 0;
+
+                foreach (var item in walletTransactions)
                 {
-                    sale.SaleDate = DateTime.UtcNow;
+                    switch (item.TransactionType)
+                    {
+                        case 1:
+                        case 2:
+                        case 4:
+                        case 5:
+                        case 6:
+                        case 8:
+                            availableBalance += item.Amount;
+                            break;
+
+                        case 3:
+                        case 7:
+                            availableBalance -= item.Amount;
+                            break;
+
+                        default:
+                            throw new InvalidOperationException(
+                                $"Invalid wallet transaction type: {item.TransactionType}");
+                    }
                 }
+
+                if (availableBalance < 0)
+                    throw new InvalidOperationException(
+                        "Customer wallet balance is invalid.");
+
+                if (advanceAmount > availableBalance)
+                    throw new InvalidOperationException(
+                        $"Insufficient customer advance balance. " +
+                        $"Available: {availableBalance:0.00}");
+
+                if (sale.SaleDate == default)
+                    sale.SaleDate = DateTime.UtcNow;
 
                 sale.PaidAmount = 0;
                 sale.Status = 1;
@@ -311,12 +405,47 @@ namespace SalesManagement.BLL.Services
                 await _unitOfWork.Sales.AddAsync(sale);
                 await _unitOfWork.SaveAsync();
 
+                // Save sale details.
                 foreach (var detail in saleDetails)
                 {
                     detail.SaleId = sale.Id;
+
                     await _unitOfWork.SaleDetails.AddAsync(detail);
                 }
 
+                // Deduct wallet advance and create adjustment history.
+                if (advanceAmount > 0)
+                {
+                    var walletTransaction = new CustomerAdvanceTransaction
+                    {
+                        CustomerId = sale.CustomerId,
+                        TransactionType = 3,
+                        Amount = advanceAmount,
+                        TransactionDate = DateTime.UtcNow,
+                        SaleId = sale.Id,
+                        Description =
+                            $"Advance adjusted against Sale Invoice: {sale.InvoiceNumber}"
+                    };
+
+                    await _context.CustomerAdvanceTransactions.AddAsync(
+                        walletTransaction);
+
+                    await _context.SaveChangesAsync();
+
+                    var adjustment = new SaleAdvanceAdjustment
+                    {
+                        SaleId = sale.Id,
+                        CustomerId = sale.CustomerId,
+                        CustomerAdvanceTransactionId = walletTransaction.Id,
+                        Amount = advanceAmount,
+                        CreatedAt = DateTime.UtcNow
+                    };
+
+                    await _context.SaleAdvanceAdjustments.AddAsync(
+                        adjustment);
+                }
+
+                // Reduce stock and create inventory ledger.
                 foreach (var group in groupedItems)
                 {
                     var product = products[group.Key];
@@ -334,7 +463,8 @@ namespace SalesManagement.BLL.Services
                         QuantityChange = -quantity,
                         PreviousStock = previousStock,
                         NewStock = newStock,
-                        Remarks = $"Stock reduced for Sale Invoice: {sale.InvoiceNumber}",
+                        Remarks =
+                            $"Stock reduced for Sale Invoice: {sale.InvoiceNumber}",
                         TransactionDate = DateTime.UtcNow
                     };
 
@@ -343,6 +473,7 @@ namespace SalesManagement.BLL.Services
                 }
 
                 await _unitOfWork.SaveAsync();
+
                 await transaction.CommitAsync();
             }
             catch
@@ -354,12 +485,11 @@ namespace SalesManagement.BLL.Services
 
         // ADD PAYMENT TO EXISTING SALE
         public async Task<bool> AddPaymentAsync(
-            int saleId,
-            CreateSalePaymentRequestDto request)
+    int saleId,
+    CreateSalePaymentRequestDto request)
         {
             if (saleId <= 0)
-                throw new InvalidOperationException(
-                    "Invalid sale ID.");
+                throw new InvalidOperationException("Invalid sale ID.");
 
             if (request == null)
                 throw new InvalidOperationException(
@@ -368,6 +498,10 @@ namespace SalesManagement.BLL.Services
             if (request.Amount <= 0)
                 throw new InvalidOperationException(
                     "Payment amount must be greater than zero.");
+
+            if (decimal.Round(request.Amount, 2) != request.Amount)
+                throw new InvalidOperationException(
+                    "Payment amount cannot have more than 2 decimal places.");
 
             if (request.PaymentMethod < 1 ||
                 request.PaymentMethod > 4)
@@ -384,9 +518,9 @@ namespace SalesManagement.BLL.Services
             {
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
-                        SELECT *
-                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
-                        WHERE [Id] = {saleId}")
+                SELECT *
+                FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {saleId}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
@@ -396,11 +530,14 @@ namespace SalesManagement.BLL.Services
                     return false;
                 }
 
-                await _context.Entry(sale).ReloadAsync();
-
                 if (sale.Status != 1 && sale.Status != 3)
                     throw new InvalidOperationException(
                         "Payment cannot be added to a cancelled or fully returned sale.");
+
+                var advanceAdjustedAmount =
+                    await _context.SaleAdvanceAdjustments
+                        .Where(x => x.SaleId == saleId)
+                        .SumAsync(x => (decimal?)x.Amount) ?? 0;
 
                 var dueAdjustedAmount = await (
                     from credit in _context.CustomerCreditTransactions
@@ -415,6 +552,7 @@ namespace SalesManagement.BLL.Services
                     0,
                     sale.NetAmount -
                     sale.PaidAmount -
+                    advanceAdjustedAmount -
                     dueAdjustedAmount);
 
                 if (dueAmount <= 0)
@@ -423,8 +561,7 @@ namespace SalesManagement.BLL.Services
 
                 if (request.Amount > dueAmount)
                     throw new InvalidOperationException(
-                        $"Payment amount cannot exceed due amount. " +
-                        $"Due: {dueAmount:0.00}");
+                        $"Payment amount cannot exceed due amount. Due: {dueAmount:0.00}");
 
                 var payment = new SalePayment
                 {
@@ -440,6 +577,7 @@ namespace SalesManagement.BLL.Services
                 sale.PaidAmount += request.Amount;
 
                 await _context.SaveChangesAsync();
+
                 await transaction.CommitAsync();
 
                 return true;
@@ -498,12 +636,37 @@ namespace SalesManagement.BLL.Services
             await _unitOfWork.SaveAsync();
         }
 
-        // DELETE SALE, RESTORE STOCK AND CREATE INVENTORY LEDGER
-        public async Task DeleteAsync(int id)
+        public async Task<bool> CancelAsync(
+    int saleId,
+    CancelSaleRequestDto request)
         {
-            if (id <= 0)
+            if (saleId <= 0)
+                throw new InvalidOperationException("Invalid sale ID.");
+
+            if (request == null)
                 throw new InvalidOperationException(
-                    "Invalid sale ID.");
+                    "Cancellation request is required.");
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+                throw new InvalidOperationException(
+                    "Cancellation reason is required.");
+
+            if (request.SettlementType < 1 ||
+                request.SettlementType > 4)
+            {
+                throw new InvalidOperationException(
+                    "Invalid cancellation settlement type.");
+            }
+
+            if (request.CancellationFee !=
+                decimal.Round(
+                    request.CancellationFee,
+                    2,
+                    MidpointRounding.AwayFromZero))
+            {
+                throw new InvalidOperationException(
+                    "Cancellation fee cannot have more than 2 decimal places.");
+            }
 
             await using var transaction =
                 await _context.Database.BeginTransactionAsync(
@@ -511,106 +674,312 @@ namespace SalesManagement.BLL.Services
 
             try
             {
+                // Lock Sale row.
                 var sale = await _context.Sales
                     .FromSqlInterpolated($@"
-                        SELECT *
-                        FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
-                        WHERE [Id] = {id}")
+                SELECT *
+                FROM [Sales] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {saleId}")
                     .AsTracking()
                     .FirstOrDefaultAsync();
 
                 if (sale == null)
                 {
                     await transaction.RollbackAsync();
-                    return;
+                    return false;
                 }
-
-                await _context.Entry(sale).ReloadAsync();
 
                 if (sale.Status != 1)
                     throw new InvalidOperationException(
-                        "Cancelled or returned sales cannot be deleted.");
+                        "Only an active sale can be cancelled.");
 
-                var hasPayments = await _context.SalePayments
-                    .AnyAsync(p => p.SaleId == id);
+                // Cancellation is not allowed if return history exists.
+                var hasReturnHistory = await _context.SaleReturns
+                    .AnyAsync(x => x.SaleId == saleId);
 
-                if (hasPayments || sale.PaidAmount > 0)
+                if (hasReturnHistory)
                     throw new InvalidOperationException(
-                        "This sale cannot be deleted because payment history exists.");
+                        "This sale cannot be cancelled because return history exists.");
 
-                var hasReturns = await _context.SaleReturns
-                    .AnyAsync(r => r.SaleId == id);
+                // Lock customer row.
+                var customer = await _context.Customers
+                    .FromSqlInterpolated($@"
+                SELECT *
+                FROM [Customers] WITH (UPDLOCK, HOLDLOCK)
+                WHERE [Id] = {sale.CustomerId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
 
-                if (hasReturns)
+                if (customer == null)
                     throw new InvalidOperationException(
-                        "This sale cannot be deleted because return history exists.");
+                        "Sale customer not found.");
 
+                // Previously adjusted wallet advance.
+                var restoredAdvanceAmount =
+                    await _context.SaleAdvanceAdjustments
+                        .Where(x => x.SaleId == saleId)
+                        .SumAsync(x => (decimal?)x.Amount) ?? 0;
+
+                // External payment received.
+                var externalPaidAmount = sale.PaidAmount;
+
+                if (externalPaidAmount < 0)
+                    throw new InvalidOperationException(
+                        "Invalid sale paid amount.");
+
+                if (sale.NetAmount < 0 ||
+    externalPaidAmount < 0 ||
+    restoredAdvanceAmount < 0)
+                {
+                    throw new InvalidOperationException(
+                        "Invalid sale financial information.");
+                }
+
+                if (externalPaidAmount + restoredAdvanceAmount > sale.NetAmount)
+                {
+                    throw new InvalidOperationException(
+                        "External paid amount and adjusted advance cannot exceed sale net amount.");
+                }
+
+                // Outstanding due will be voided.
+                var voidedDueAmount =
+                    sale.NetAmount -
+                    externalPaidAmount -
+                    restoredAdvanceAmount;
+
+                decimal refundAmount = 0;
+                decimal cancellationFee = 0;
+                decimal customerCreditAmount = 0;
+
+                switch (request.SettlementType)
+                {
+                    case 1:
+                        // Full Refund
+                        if (request.CancellationFee != 0)
+                            throw new InvalidOperationException(
+                                "Full refund cannot have a cancellation fee.");
+
+                        if (externalPaidAmount <= 0)
+                            throw new InvalidOperationException(
+                                "Full refund requires an external payment.");
+
+                        refundAmount = externalPaidAmount;
+                        break;
+
+                    case 2:
+                        // Partial Refund + Cancellation Fee
+                        cancellationFee = request.CancellationFee;
+
+                        if (cancellationFee < 0 ||
+                            cancellationFee > externalPaidAmount)
+                            throw new InvalidOperationException(
+                                "Cancellation fee cannot exceed external paid amount.");
+
+                        if (externalPaidAmount <= 0)
+                            throw new InvalidOperationException(
+                                "Partial refund requires an external payment.");
+
+                        refundAmount =
+                            externalPaidAmount - cancellationFee;
+                        break;
+
+                    case 3:
+                        // Customer Credit
+                        if (request.CancellationFee != 0)
+                            throw new InvalidOperationException(
+                                "Customer credit settlement cannot have a cancellation fee.");
+
+                        if (externalPaidAmount <= 0)
+                            throw new InvalidOperationException(
+                                "Customer credit requires an external payment.");
+
+                        customerCreditAmount = externalPaidAmount;
+                        break;
+
+                    case 4:
+                        // No External Payment / Zero Paid Cancellation
+                        if (externalPaidAmount != 0)
+                            throw new InvalidOperationException(
+                                "Zero paid cancellation is only allowed when no external payment was received.");
+
+                        if (request.CancellationFee != 0)
+                            throw new InvalidOperationException(
+                                "Zero paid cancellation cannot have a cancellation fee.");
+
+                        if (request.RefundPaymentMethod.HasValue)
+                            throw new InvalidOperationException(
+                                "Refund payment method is not applicable.");
+
+                        break;
+                }
+
+                // Validate refund payment method.
+                if (refundAmount > 0)
+                {
+                    if (!request.RefundPaymentMethod.HasValue ||
+                        request.RefundPaymentMethod < 1 ||
+                        request.RefundPaymentMethod > 4)
+                    {
+                        throw new InvalidOperationException(
+                            "A valid refund payment method is required.");
+                    }
+                }
+                else if (request.RefundPaymentMethod.HasValue)
+                {
+                    throw new InvalidOperationException(
+                        "Refund payment method is not required when refund amount is zero.");
+                }
+
+                var cancelledAt = DateTime.UtcNow;
+
+                // Create cancellation audit record first.
+                var cancellation = new SaleCancellation
+                {
+                    SaleId = sale.Id,
+                    CustomerId = sale.CustomerId,
+                    SettlementType = request.SettlementType,
+                    ExternalPaidAmount = externalPaidAmount,
+                    RefundAmount = refundAmount,
+                    CancellationFee = cancellationFee,
+                    CustomerCreditAmount = customerCreditAmount,
+                    RestoredAdvanceAmount = restoredAdvanceAmount,
+                    VoidedDueAmount = voidedDueAmount,
+                    Reason = request.Reason.Trim(),
+                    CancelledAt = cancelledAt
+                };
+
+                await _context.SaleCancellations.AddAsync(cancellation);
+                await _context.SaveChangesAsync();
+
+                // Restore previously consumed wallet advance.
+                if (restoredAdvanceAmount > 0)
+                {
+                    var restoreTransaction =
+                        new CustomerAdvanceTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            TransactionType = 5,
+                            Amount = restoredAdvanceAmount,
+                            TransactionDate = cancelledAt,
+                            SaleId = sale.Id,
+                            SaleCancellationId = cancellation.Id,
+                            ReferenceNumber = sale.InvoiceNumber,
+                            Description =
+                                $"Advance restored due to cancellation of Sale Invoice: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerAdvanceTransactions.AddAsync(
+                        restoreTransaction);
+                }
+
+                // Customer Credit settlement.
+                if (customerCreditAmount > 0)
+                {
+                    var creditTransaction =
+                        new CustomerAdvanceTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            TransactionType = 6,
+                            Amount = customerCreditAmount,
+                            TransactionDate = cancelledAt,
+                            SaleId = sale.Id,
+                            SaleCancellationId = cancellation.Id,
+                            ReferenceNumber = sale.InvoiceNumber,
+                            Description =
+                                $"Customer credit from cancelled Sale Invoice: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerAdvanceTransactions.AddAsync(
+                        creditTransaction);
+                }
+
+                // External refund.
+                if (refundAmount > 0)
+                {
+                    var refundTransaction =
+                        new CustomerFinancialTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            TransactionType = 2,
+                            Amount = refundAmount,
+                            PaymentMethod = request.RefundPaymentMethod,
+                            TransactionDate = cancelledAt,
+                            ReferenceNumber = sale.InvoiceNumber,
+                            Description =
+                                $"Refund for cancelled Sale Invoice: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerFinancialTransactions.AddAsync(
+                        refundTransaction);
+                }
+
+                // Restore sold inventory.
                 var saleDetails = await _context.SaleDetails
-                    .Where(sd => sd.SaleId == id)
+                    .Where(x => x.SaleId == saleId)
                     .ToListAsync();
 
                 var productIds = saleDetails
-                    .Select(sd => sd.ProductId)
+                    .Select(x => x.ProductId)
                     .Distinct()
+                    .OrderBy(x => x)
                     .ToList();
 
                 var products = new Dictionary<int, Product>();
 
-                foreach (var productId in productIds.OrderBy(id => id))
+                foreach (var productId in productIds)
                 {
                     var product = await _context.Products
                         .FromSqlInterpolated($@"
-                            SELECT *
-                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
-                            WHERE [Id] = {productId}")
+                    SELECT *
+                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                    WHERE [Id] = {productId}")
                         .AsTracking()
                         .FirstOrDefaultAsync();
 
-                    if (product != null)
-                        products.Add(product.Id, product);
+                    if (product == null)
+                        throw new InvalidOperationException(
+                            $"Product ID {productId} not found while restoring stock.");
+
+                    products.Add(productId, product);
                 }
 
-                var groupedItems = saleDetails
-                    .GroupBy(sd => sd.ProductId)
-                    .ToList();
-
-                foreach (var group in groupedItems)
+                foreach (var group in saleDetails.GroupBy(x => x.ProductId))
                 {
-                    if (!products.TryGetValue(
-                        group.Key, out var product))
-                    {
-                        throw new InvalidOperationException(
-                            $"Product ID {group.Key} not found. Sale cannot be deleted.");
-                    }
+                    var product = products[group.Key];
 
                     var previousStock = product.StockQuantity;
-                    var quantity = group.Sum(x => x.Quantity);
-                    var newStock = previousStock + quantity;
+                    var restoredQuantity = group.Sum(x => x.Quantity);
+                    var newStock = previousStock + restoredQuantity;
 
                     product.StockQuantity = newStock;
 
                     var inventoryTransaction = new InventoryTransaction
                     {
                         ProductId = product.Id,
-                        TransactionType =
-                            InventoryTransactionType.SaleCancellation,
-                        QuantityChange = quantity,
+                        TransactionType = InventoryTransactionType.SaleCancellation,
+                        StockType = InventoryStockType.Sellable,
+                        QuantityChange = restoredQuantity,
                         PreviousStock = previousStock,
                         NewStock = newStock,
                         Remarks =
-                            $"Stock restored for deleted Sale Invoice: {sale.InvoiceNumber}",
-                        TransactionDate = DateTime.UtcNow
+                            $"Stock restored due to cancellation of Sale Invoice: {sale.InvoiceNumber}",
+                        TransactionDate = cancelledAt
                     };
 
-                    await _unitOfWork.Inventory.AddAsync(
+                    await _context.InventoryTransactions.AddAsync(
                         inventoryTransaction);
                 }
 
-                _context.SaleDetails.RemoveRange(saleDetails);
-                _context.Sales.Remove(sale);
+                // Cancel the sale without deleting its records.
+                sale.Status = 2;
+                sale.CancellationReason = request.Reason.Trim();
+                sale.CancelledAt = cancelledAt;
 
                 await _context.SaveChangesAsync();
+
                 await transaction.CommitAsync();
+
+                return true;
             }
             catch
             {
@@ -709,6 +1078,19 @@ namespace SalesManagement.BLL.Services
                 if (sale.Status != 1 && sale.Status != 3)
                     throw new InvalidOperationException(
                         "Only active or partially returned sales can be returned.");
+
+                // Lock customer row before wallet-related operations.
+                var customer = await _context.Customers
+                    .FromSqlInterpolated($@"
+                        SELECT *
+                        FROM [Customers] WITH (UPDLOCK, HOLDLOCK)
+                        WHERE [Id] = {sale.CustomerId}")
+                    .AsTracking()
+                    .FirstOrDefaultAsync();
+
+                if (customer == null)
+                    throw new InvalidOperationException(
+                        "Sale customer not found.");
 
                 // 2. Load Sale Details
                 var saleDetails = await _context.SaleDetails
@@ -889,7 +1271,7 @@ namespace SalesManagement.BLL.Services
                     var returnAmount =
                         grossAmount - currentAllocatedDiscount;
 
-                    if (returnAmount <= 0)
+                    if (returnAmount < 0)
                         throw new InvalidOperationException(
                             "Invalid return amount.");
 
@@ -924,10 +1306,18 @@ namespace SalesManagement.BLL.Services
                                 x.SaleReturnId.Value))
                         .SumAsync(x => (decimal?)x.Amount) ?? 0;
 
+                // Calculate wallet advance already adjusted against this sale.
+                var advanceAdjustedAmount =
+                    await _context.SaleAdvanceAdjustments
+                        .Where(x => x.SaleId == sale.Id)
+                        .SumAsync(x => (decimal?)x.Amount) ?? 0;
+
+                // Calculate remaining customer due.
                 var remainingDue = Math.Max(
                     0,
                     sale.NetAmount -
                     sale.PaidAmount -
+                    advanceAdjustedAmount -
                     previousDueAdjusted);
 
                 // First adjust customer's outstanding due.
@@ -949,11 +1339,10 @@ namespace SalesManagement.BLL.Services
                 }
 
                 // =====================================================
-                // 7. LOCK PRODUCTS FOR NORMAL RETURNS
+                // 7. LOCK PRODUCTS FOR ALL RETURNS
                 // =====================================================
 
-                var normalProductIds = returnCalculations
-                    .Where(x => x.Item.Condition == 1)
+                var productIds = returnCalculations
                     .Select(x => x.Detail.ProductId)
                     .Distinct()
                     .OrderBy(x => x)
@@ -961,13 +1350,13 @@ namespace SalesManagement.BLL.Services
 
                 var lockedProducts = new Dictionary<int, Product>();
 
-                foreach (var productId in normalProductIds)
+                foreach (var productId in productIds)
                 {
                     var product = await _context.Products
                         .FromSqlInterpolated($@"
-                    SELECT *
-                    FROM [Products] WITH (UPDLOCK, HOLDLOCK)
-                    WHERE [Id] = {productId}")
+                            SELECT *
+                            FROM [Products] WITH (UPDLOCK, HOLDLOCK)
+                            WHERE [Id] = {productId}")
                         .AsTracking()
                         .FirstOrDefaultAsync();
 
@@ -1021,25 +1410,52 @@ namespace SalesManagement.BLL.Services
                     returnDetails);
 
                 // =====================================================
-                // 10. RESTORE STOCK AND CREATE INVENTORY LEDGER
+                // 10. RESTORE SELLABLE / DAMAGED STOCK
                 // =====================================================
 
-                foreach (var group in returnCalculations
-                    .Where(x => x.Item.Condition == 1)
-                    .GroupBy(x => x.Detail.ProductId))
+                var stockGroups = returnCalculations
+                    .GroupBy(x => new
+                    {
+                        ProductId = x.Detail.ProductId,
+                        Condition = x.Item.Condition
+                    });
+
+                foreach (var group in stockGroups)
                 {
-                    var product = lockedProducts[group.Key];
+                    var product = lockedProducts[group.Key.ProductId];
 
-                    var previousStock = product.StockQuantity;
                     var quantity = group.Sum(x => x.Item.Quantity);
-                    var newStock = previousStock + quantity;
 
-                    product.StockQuantity = newStock;
+                    decimal previousStock;
+                    decimal newStock;
+                    InventoryStockType stockType;
+
+                    if (group.Key.Condition == 1)
+                    {
+                        // Normal returned product goes to Sellable Stock.
+                        previousStock = product.StockQuantity;
+                        newStock = previousStock + quantity;
+
+                        product.StockQuantity = newStock;
+
+                        stockType = InventoryStockType.Sellable;
+                    }
+                    else
+                    {
+                        // Damaged returned product goes to Damaged Stock.
+                        previousStock = product.DamagedStockQuantity;
+                        newStock = previousStock + quantity;
+
+                        product.DamagedStockQuantity = newStock;
+
+                        stockType = InventoryStockType.Damaged;
+                    }
 
                     var inventoryTransaction = new InventoryTransaction
                     {
                         ProductId = product.Id,
                         TransactionType = InventoryTransactionType.StockIn,
+                        StockType = stockType,
                         QuantityChange = quantity,
                         PreviousStock = previousStock,
                         NewStock = newStock,
@@ -1097,9 +1513,42 @@ namespace SalesManagement.BLL.Services
                         refundTransaction);
                 }
 
-                // Remaining refundable amount stays as customer advance.
-                // Sale Return is already credited in Customer Ledger.
-                // Therefore, no additional credit transaction is created.
+                // =====================================================
+                // 13. CREDIT REMAINING RETURN AMOUNT TO CUSTOMER WALLET
+                // =====================================================
+
+                // Return amount first adjusts customer due.
+                // Actual refund is paid externally.
+                // The remaining amount becomes customer advance.
+
+                var remainingAdvanceCredit = Math.Round(
+                    maximumRefundableAmount - request.RefundPaidAmount,
+                    2,
+                    MidpointRounding.AwayFromZero);
+
+                if (remainingAdvanceCredit < 0)
+                    throw new InvalidOperationException(
+                        "Invalid remaining customer advance amount.");
+
+                if (remainingAdvanceCredit > 0)
+                {
+                    var advanceTransaction =
+                        new CustomerAdvanceTransaction
+                        {
+                            CustomerId = sale.CustomerId,
+                            TransactionType = 4,
+                            Amount = remainingAdvanceCredit,
+                            TransactionDate = DateTime.UtcNow,
+                            SaleId = sale.Id,
+                            SaleReturnId = saleReturn.Id,
+                            ReferenceNumber = $"SR-{saleReturn.Id}",
+                            Description =
+                                $"Customer advance credited from Sale Return: {sale.InvoiceNumber}"
+                        };
+
+                    await _context.CustomerAdvanceTransactions.AddAsync(
+                        advanceTransaction);
+                }
 
                 // =====================================================
                 // 13. UPDATE SALE STATUS

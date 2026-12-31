@@ -31,8 +31,13 @@ namespace SalesManagement.Model.Entities
         [Range(typeof(decimal), "0", "9999999999999999.99")]
         public decimal SellingPrice { get; set; }
 
+        // Sellable stock quantity
         [Range(typeof(decimal), "0", "9999999999999999.99")]
         public decimal StockQuantity { get; set; }
+
+        // Damaged stock quantity (not available for sale)
+        [Range(typeof(decimal), "0", "9999999999999999.99")]
+        public decimal DamagedStockQuantity { get; set; }
 
         [StringLength(500)]
         public string? Description { get; set; }

@@ -1,4 +1,5 @@
-﻿using Microsoft.EntityFrameworkCore;
+﻿
+using Microsoft.EntityFrameworkCore;
 using SalesManagement.DAL.Data;
 using SalesManagement.Model.Entities;
 
@@ -12,12 +13,15 @@ namespace SalesManagement.DAL.Repositories
         {
         }
 
-        public async Task<IEnumerable<InventoryTransaction>> GetByProductIdAsync(int productId)
+        public async Task<IEnumerable<InventoryTransaction>> GetByProductIdAsync(
+            int productId)
         {
             return await _dbSet
                 .Include(x => x.Product)
+                .Include(x => x.InventoryMovement)
                 .Where(x => x.ProductId == productId)
                 .OrderByDescending(x => x.TransactionDate)
+                .ThenByDescending(x => x.Id)
                 .ToListAsync();
         }
 
@@ -25,7 +29,9 @@ namespace SalesManagement.DAL.Repositories
         {
             return await _dbSet
                 .Include(x => x.Product)
+                .Include(x => x.InventoryMovement)
                 .OrderByDescending(x => x.TransactionDate)
+                .ThenByDescending(x => x.Id)
                 .ToListAsync();
         }
     }

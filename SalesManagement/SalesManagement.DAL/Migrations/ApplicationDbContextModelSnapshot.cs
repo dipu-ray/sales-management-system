@@ -91,6 +91,61 @@ namespace SalesManagement.DAL.Migrations
                     b.ToTable("Customers");
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.CustomerAdvanceTransaction", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int?>("PaymentMethod")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ReferenceNumber")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<int?>("SaleCancellationId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SaleId")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("SaleReturnId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("TransactionDate")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("TransactionType")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SaleCancellationId");
+
+                    b.HasIndex("SaleId");
+
+                    b.HasIndex("SaleReturnId");
+
+                    b.HasIndex("CustomerId", "TransactionDate");
+
+                    b.ToTable("CustomerAdvanceTransactions");
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.CustomerCreditTransaction", b =>
                 {
                     b.Property<int>("Id")
@@ -548,6 +603,101 @@ namespace SalesManagement.DAL.Migrations
                     b.ToTable("Sales");
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.SaleAdvanceAdjustment", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CustomerAdvanceTransactionId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SaleId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerAdvanceTransactionId");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SaleId", "CustomerAdvanceTransactionId")
+                        .IsUnique();
+
+                    b.ToTable("SaleAdvanceAdjustments");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.SaleCancellation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<decimal>("CancellationFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("CancelledAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("CustomerCreditAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("ExternalPaidAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal>("RefundAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("RestoredAdvanceAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("SaleId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("SettlementType")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("VoidedDueAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SaleId")
+                        .IsUnique();
+
+                    b.ToTable("SaleCancellations");
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.SaleDetails", b =>
                 {
                     b.Property<int>("Id")
@@ -853,6 +1003,38 @@ namespace SalesManagement.DAL.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SalesManagement.Model.Entities.CustomerAdvanceTransaction", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalesManagement.Model.Entities.SaleCancellation", "SaleCancellation")
+                        .WithMany()
+                        .HasForeignKey("SaleCancellationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SalesManagement.Model.Entities.Sale", "Sale")
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("SalesManagement.Model.Entities.SaleReturn", "SaleReturn")
+                        .WithMany()
+                        .HasForeignKey("SaleReturnId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Sale");
+
+                    b.Navigation("SaleCancellation");
+
+                    b.Navigation("SaleReturn");
+                });
+
             modelBuilder.Entity("SalesManagement.Model.Entities.CustomerCreditTransaction", b =>
                 {
                     b.HasOne("SalesManagement.Model.Entities.Customer", null)
@@ -982,6 +1164,52 @@ namespace SalesManagement.DAL.Migrations
                         .HasForeignKey("CustomerId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.SaleAdvanceAdjustment", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.CustomerAdvanceTransaction", "CustomerAdvanceTransaction")
+                        .WithMany()
+                        .HasForeignKey("CustomerAdvanceTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalesManagement.Model.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalesManagement.Model.Entities.Sale", "Sale")
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("CustomerAdvanceTransaction");
+
+                    b.Navigation("Sale");
+                });
+
+            modelBuilder.Entity("SalesManagement.Model.Entities.SaleCancellation", b =>
+                {
+                    b.HasOne("SalesManagement.Model.Entities.Customer", "Customer")
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("SalesManagement.Model.Entities.Sale", "Sale")
+                        .WithMany()
+                        .HasForeignKey("SaleId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Customer");
+
+                    b.Navigation("Sale");
                 });
 
             modelBuilder.Entity("SalesManagement.Model.Entities.SaleDetails", b =>

@@ -11,6 +11,7 @@ namespace SalesManagement.DAL.Repositories
         ISaleRepository Sales { get; }
         ISaleDetailsRepository SaleDetails { get; }
         IInventoryRepository Inventory { get; }
+        IInventoryMovementRepository InventoryMovements { get; }
         IPurchaseRepository Purchases { get; }
 
         // Generic Repositories

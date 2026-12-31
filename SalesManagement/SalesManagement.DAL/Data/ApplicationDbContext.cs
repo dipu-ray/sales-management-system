@@ -36,6 +36,11 @@ namespace SalesManagement.DAL.Data
         public DbSet<CustomerCreditTransaction> CustomerCreditTransactions { get; set; }
         public DbSet<CustomerFinancialTransaction> CustomerFinancialTransactions { get; set; }
 
+        // Customer Advance Wallet
+        public DbSet<CustomerAdvanceTransaction> CustomerAdvanceTransactions { get; set; }
+        public DbSet<SaleAdvanceAdjustment> SaleAdvanceAdjustments { get; set; }
+        public DbSet<SaleCancellation> SaleCancellations { get; set; }
+
         public DbSet<SupplierCreditTransaction> SupplierCreditTransactions { get; set; }
         public DbSet<SupplierLedgerAdjustment> SupplierLedgerAdjustments { get; set; }
 
@@ -43,6 +48,7 @@ namespace SalesManagement.DAL.Data
         public DbSet<Unit> Units { get; set; }
 
         public DbSet<InventoryTransaction> InventoryTransactions { get; set; }
+        public DbSet<InventoryMovement> InventoryMovements { get; set; }
 
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -117,6 +123,10 @@ namespace SalesManagement.DAL.Data
 
                 entity.Property(p => p.StockQuantity)
                     .HasPrecision(18, 2);
+
+                entity.Property(p => p.DamagedStockQuantity)
+                    .HasPrecision(18, 2)
+                    .HasDefaultValue(0m);
 
                 entity.HasOne(p => p.Category)
                     .WithMany(c => c.Products)
@@ -205,6 +215,9 @@ namespace SalesManagement.DAL.Data
                 entity.Property(x => x.NewStock)
                     .HasPrecision(18, 2);
 
+                entity.Property(x => x.StockType)
+                    .HasDefaultValue(InventoryStockType.Sellable);
+
                 entity.Property(x => x.Remarks)
                     .HasMaxLength(500);
 
@@ -215,7 +228,47 @@ namespace SalesManagement.DAL.Data
                     .WithMany()
                     .HasForeignKey(x => x.ProductId)
                     .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasIndex(x => x.InventoryMovementId);
+
+                entity.HasOne(x => x.InventoryMovement)
+                    .WithMany()
+                    .HasForeignKey(x => x.InventoryMovementId)
+                    .OnDelete(DeleteBehavior.Restrict);
             });
+
+
+            // =====================================
+            // Inventory Movement Configuration
+            // =====================================
+
+            modelBuilder.Entity<InventoryMovement>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.MovementType)
+                    .IsRequired();
+
+                entity.Property(x => x.MovementDate)
+                    .IsRequired();
+
+                entity.Property(x => x.Reason)
+                    .HasMaxLength(200)
+                    .IsRequired();
+
+                entity.Property(x => x.Notes)
+                    .HasMaxLength(500);
+
+                entity.Property(x => x.CreatedAt)
+                    .IsRequired();
+
+                entity.HasIndex(x => new
+                {
+                    x.MovementType,
+                    x.MovementDate
+                });
+            });
+
 
 
             // =====================================
@@ -453,6 +506,141 @@ namespace SalesManagement.DAL.Data
                     .IsRequired();
 
                 entity.HasOne<Customer>()
+                    .WithMany()
+                    .HasForeignKey(x => x.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
+            // Customer Advance Transaction
+            // =====================================
+
+            modelBuilder.Entity<CustomerAdvanceTransaction>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.Amount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.ReferenceNumber)
+                    .HasMaxLength(100);
+
+                entity.Property(x => x.Description)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(x => x.TransactionDate)
+                    .IsRequired();
+
+                entity.HasIndex(x => new
+                {
+                    x.CustomerId,
+                    x.TransactionDate
+                });
+
+                entity.HasOne(x => x.Customer)
+                    .WithMany()
+                    .HasForeignKey(x => x.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.Sale)
+                    .WithMany()
+                    .HasForeignKey(x => x.SaleId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.SaleReturn)
+                    .WithMany()
+                    .HasForeignKey(x => x.SaleReturnId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.SaleCancellation)
+                    .WithMany()
+                    .HasForeignKey(x => x.SaleCancellationId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
+            // Sale Advance Adjustment
+            // =====================================
+
+            modelBuilder.Entity<SaleAdvanceAdjustment>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                entity.Property(x => x.Amount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.CreatedAt)
+                    .IsRequired();
+
+                entity.HasIndex(x => new
+                {
+                    x.SaleId,
+                    x.CustomerAdvanceTransactionId
+                }).IsUnique();
+
+                entity.HasOne(x => x.Sale)
+                    .WithMany()
+                    .HasForeignKey(x => x.SaleId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.Customer)
+                    .WithMany()
+                    .HasForeignKey(x => x.CustomerId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.CustomerAdvanceTransaction)
+                    .WithMany()
+                    .HasForeignKey(x => x.CustomerAdvanceTransactionId)
+                    .OnDelete(DeleteBehavior.Restrict);
+            });
+
+
+            // =====================================
+            // Sale Cancellation
+            // =====================================
+
+            modelBuilder.Entity<SaleCancellation>(entity =>
+            {
+                entity.HasKey(x => x.Id);
+
+                // One cancellation record per Sale
+                entity.HasIndex(x => x.SaleId)
+                    .IsUnique();
+
+                entity.Property(x => x.ExternalPaidAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.RefundAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.CancellationFee)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.CustomerCreditAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.RestoredAdvanceAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.VoidedDueAmount)
+                    .HasPrecision(18, 2);
+
+                entity.Property(x => x.Reason)
+                    .HasMaxLength(500)
+                    .IsRequired();
+
+                entity.Property(x => x.CancelledAt)
+                    .IsRequired();
+
+                entity.HasOne(x => x.Sale)
+                    .WithMany()
+                    .HasForeignKey(x => x.SaleId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                entity.HasOne(x => x.Customer)
                     .WithMany()
                     .HasForeignKey(x => x.CustomerId)
                     .OnDelete(DeleteBehavior.Restrict);

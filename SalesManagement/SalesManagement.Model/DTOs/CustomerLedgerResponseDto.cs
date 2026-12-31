@@ -9,27 +9,23 @@ namespace SalesManagement.Model.DTOs
 
         // Opening Balance
         public decimal OpeningDue { get; set; }
-
         public decimal OpeningAdvance { get; set; }
 
         // Transaction Summary
         public decimal TotalSales { get; set; }
-
         public decimal TotalPayments { get; set; }
-
         public decimal TotalReturns { get; set; }
-
         public decimal TotalRefunds { get; set; }
-
         public decimal TotalAdvanceReceived { get; set; }
-
         public decimal TotalManualDebit { get; set; }
-
         public decimal TotalManualCredit { get; set; }
+
+        // Cancellation Summary
+        public decimal TotalCancelledSales { get; set; }
+        public decimal TotalCancellationFees { get; set; }
 
         // Closing Balance
         public decimal ClosingDue { get; set; }
-
         public decimal ClosingAdvance { get; set; }
 
         // Ledger Details

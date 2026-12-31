@@ -12,8 +12,19 @@ namespace SalesManagement.Model.Entities
 
         public Product? Product { get; set; }
 
+        // Optional link to a manual inventory movement.
+        public int? InventoryMovementId { get; set; }
+
+        public InventoryMovement? InventoryMovement { get; set; }
+
         [EnumDataType(typeof(InventoryTransactionType))]
         public InventoryTransactionType TransactionType { get; set; }
+
+        // Identifies which stock balance this transaction affects.
+        // Default = Sellable for backward compatibility.
+        [EnumDataType(typeof(InventoryStockType))]
+        public InventoryStockType StockType { get; set; }
+            = InventoryStockType.Sellable;
 
         // Positive = Stock In
         // Negative = Stock Out
@@ -40,5 +51,11 @@ namespace SalesManagement.Model.Entities
         Adjustment = 3,
         Sale = 4,
         SaleCancellation = 5
+    }
+
+    public enum InventoryStockType
+    {
+        Sellable = 1,
+        Damaged = 2
     }
 }

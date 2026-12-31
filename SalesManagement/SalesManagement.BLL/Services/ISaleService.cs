@@ -1,5 +1,4 @@
-﻿
-using SalesManagement.Model.Entities;
+﻿using SalesManagement.Model.Entities;
 using SalesManagement.Model.DTOs;
 
 namespace SalesManagement.BLL.Services
@@ -16,11 +15,15 @@ namespace SalesManagement.BLL.Services
 
         Task AddWithDetailsAsync(
             Sale sale,
-            List<SaleDetails> saleDetails);
+            List<SaleDetails> saleDetails,
+            decimal advanceAmount);
 
         Task UpdateAsync(Sale sale);
 
-        Task DeleteAsync(int id);
+        // Cancel Sale without physically deleting records
+        Task<bool> CancelAsync(
+            int saleId,
+            CancelSaleRequestDto request);
 
         // Add Payment to Existing Sale
         Task<bool> AddPaymentAsync(

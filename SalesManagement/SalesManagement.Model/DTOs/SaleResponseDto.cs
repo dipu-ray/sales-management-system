@@ -22,17 +22,25 @@ namespace SalesManagement.Model.DTOs
         // Actual payment received from customer
         public decimal PaidAmount { get; set; }
 
+        // Amount adjusted from Customer Advance Wallet
+        public decimal AdvanceAdjustedAmount { get; set; }
+
         // Amount adjusted against customer due through Sale Returns
         public decimal DueAdjustedAmount { get; set; }
 
-        // Outstanding amount after payments and return adjustments
+        // Outstanding amount after payments, wallet adjustment,
+        // and sale return due adjustments
         public decimal DueAmount =>
-            Math.Max(0, NetAmount - PaidAmount - DueAdjustedAmount);
+            Math.Max(
+                0,
+                NetAmount
+                - PaidAmount
+                - AdvanceAdjustedAmount
+                - DueAdjustedAmount
+            );
 
         public string? Notes { get; set; }
 
-        // 1 = Active
-        // Other status values are managed by Sales business logic
         public int Status { get; set; }
 
         public string? CancellationReason { get; set; }
@@ -48,9 +56,9 @@ namespace SalesManagement.Model.DTOs
 
         public int ProductId { get; set; }
 
-        public string ProductName { get; set; } = string.Empty;
-
         public string ProductCode { get; set; } = string.Empty;
+
+        public string ProductName { get; set; } = string.Empty;
 
         public decimal Quantity { get; set; }
 

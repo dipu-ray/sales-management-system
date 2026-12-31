@@ -25,7 +25,6 @@ namespace SalesManagement.API.Controllers
         public async Task<IActionResult> GetAll()
         {
             var sales = await _saleService.GetAllWithDetailsAsync();
-
             return Ok(sales);
         }
 
@@ -37,18 +36,22 @@ namespace SalesManagement.API.Controllers
         public async Task<IActionResult> GetById(int id)
         {
             if (id <= 0)
+            {
                 return BadRequest(new
                 {
                     message = "Invalid sale ID."
                 });
+            }
 
             var sale = await _saleService.GetDetailsByIdAsync(id);
 
             if (sale == null)
+            {
                 return NotFound(new
                 {
                     message = "Sale not found."
                 });
+            }
 
             return Ok(sale);
         }
@@ -73,6 +76,14 @@ namespace SalesManagement.API.Controllers
                 return BadRequest(new
                 {
                     message = "Discount cannot be negative."
+                });
+            }
+
+            if (request.AdvanceAmount < 0)
+            {
+                return BadRequest(new
+                {
+                    message = "Advance amount cannot be negative."
                 });
             }
 
@@ -112,7 +123,11 @@ namespace SalesManagement.API.Controllers
 
             try
             {
-                await _saleService.AddWithDetailsAsync(sale, saleDetails);
+                await _saleService.AddWithDetailsAsync(
+                    sale,
+                    saleDetails,
+                    request.AdvanceAmount
+                );
 
                 return CreatedAtAction(
                     nameof(GetById),
@@ -124,7 +139,8 @@ namespace SalesManagement.API.Controllers
                         invoiceNumber = sale.InvoiceNumber,
                         totalAmount = sale.TotalAmount,
                         discount = sale.Discount,
-                        netAmount = sale.NetAmount
+                        netAmount = sale.NetAmount,
+                        advanceAdjustedAmount = request.AdvanceAmount
                     }
                 );
             }
@@ -152,7 +168,6 @@ namespace SalesManagement.API.Controllers
         }
 
         // PUT: api/Sales/5/notes
-        // Only Notes can be updated.
         [HttpPut("{id}/notes")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -251,7 +266,8 @@ namespace SalesManagement.API.Controllers
 
             try
             {
-                var paymentAdded = await _saleService.AddPaymentAsync(id, request);
+                var paymentAdded =
+                    await _saleService.AddPaymentAsync(id, request);
 
                 if (!paymentAdded)
                 {
@@ -261,7 +277,8 @@ namespace SalesManagement.API.Controllers
                     });
                 }
 
-                var updatedSale = await _saleService.GetDetailsByIdAsync(id);
+                var updatedSale =
+                    await _saleService.GetDetailsByIdAsync(id);
 
                 if (updatedSale == null)
                 {
@@ -298,7 +315,6 @@ namespace SalesManagement.API.Controllers
         // =====================================================
 
         // POST: api/Sales/return
-        // Create Sale Return
         [HttpPost("return")]
         [ProducesResponseType(StatusCodes.Status201Created)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -309,7 +325,8 @@ namespace SalesManagement.API.Controllers
         {
             try
             {
-                var result = await _saleService.CreateReturnAsync(request);
+                var result =
+                    await _saleService.CreateReturnAsync(request);
 
                 return CreatedAtAction(
                     nameof(GetReturnById),
@@ -347,7 +364,6 @@ namespace SalesManagement.API.Controllers
         }
 
         // GET: api/Sales/5/returns
-        // Get all returns for a Sale
         [HttpGet("{saleId}/returns")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -381,7 +397,6 @@ namespace SalesManagement.API.Controllers
         }
 
         // GET: api/Sales/returns/5
-        // Get Sale Return by Return ID
         [HttpGet("returns/{returnId}")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
@@ -411,22 +426,34 @@ namespace SalesManagement.API.Controllers
         }
 
         // =====================================================
-        // DELETE SALE
+        // SALE CANCELLATION
         // =====================================================
 
-        // DELETE: api/Sales/5
-        [HttpDelete("{id}")]
+        // POST: api/Sales/5/cancel
+        [HttpPost("{id}/cancel")]
         [ProducesResponseType(StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status400BadRequest)]
         [ProducesResponseType(StatusCodes.Status404NotFound)]
         [ProducesResponseType(StatusCodes.Status409Conflict)]
-        public async Task<IActionResult> Delete(int id)
+        public async Task<IActionResult> Cancel(
+            int id,
+            CancelSaleRequestDto request)
         {
             if (id <= 0)
+            {
                 return BadRequest(new
                 {
                     message = "Invalid sale ID."
                 });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Reason))
+            {
+                return BadRequest(new
+                {
+                    message = "Cancellation reason is required."
+                });
+            }
 
             var existingSale = await _saleService.GetByIdAsync(id);
 
@@ -440,11 +467,22 @@ namespace SalesManagement.API.Controllers
 
             try
             {
-                await _saleService.DeleteAsync(id);
+                var cancelled =
+                    await _saleService.CancelAsync(id, request);
+
+                if (!cancelled)
+                {
+                    return NotFound(new
+                    {
+                        message = "Sale not found."
+                    });
+                }
 
                 return Ok(new
                 {
-                    message = "Sale deleted and stock restored successfully."
+                    message = "Sale cancelled successfully.",
+                    saleId = id,
+                    invoiceNumber = existingSale.InvoiceNumber
                 });
             }
             catch (InvalidOperationException ex)
@@ -458,7 +496,7 @@ namespace SalesManagement.API.Controllers
             {
                 return Conflict(new
                 {
-                    message = "Cannot delete this sale because related records exist."
+                    message = "Sale could not be cancelled because of a database conflict."
                 });
             }
         }

@@ -45,6 +45,7 @@ builder.Services.AddScoped<ICustomerRepository, CustomerRepository>();
 builder.Services.AddScoped<ISaleRepository, SaleRepository>();
 builder.Services.AddScoped<ISaleDetailsRepository, SaleDetailsRepository>();
 builder.Services.AddScoped<IInventoryRepository, InventoryRepository>();
+builder.Services.AddScoped<IInventoryMovementRepository, InventoryMovementRepository>();
 builder.Services.AddScoped<IPurchaseRepository, PurchaseRepository>();
 
 // Unit of Work
@@ -53,6 +54,7 @@ builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 // Business Logic Dependency Injection
 builder.Services.AddScoped<IProductService, ProductService>();
 builder.Services.AddScoped<ICustomerService, CustomerService>();
+builder.Services.AddScoped<ICustomerAdvanceService, CustomerAdvanceService>();
 builder.Services.AddScoped<ISaleService, SaleService>();
 builder.Services.AddScoped<ISaleDetailsService, SaleDetailsService>();
 builder.Services.AddScoped<ICategoryService, CategoryService>();

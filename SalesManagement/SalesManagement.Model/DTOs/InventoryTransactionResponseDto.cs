@@ -1,5 +1,4 @@
-﻿
-namespace SalesManagement.Model.DTOs
+﻿namespace SalesManagement.Model.DTOs
 {
     public class InventoryTransactionResponseDto
     {
@@ -12,6 +11,8 @@ namespace SalesManagement.Model.DTOs
         public string ProductCode { get; set; } = string.Empty;
 
         public int TransactionType { get; set; }
+
+        public int StockType { get; set; }
 
         public decimal QuantityChange { get; set; }
 

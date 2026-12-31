@@ -14,6 +14,7 @@ namespace SalesManagement.DAL.Repositories
         public ISaleRepository Sales { get; }
         public ISaleDetailsRepository SaleDetails { get; }
         public IInventoryRepository Inventory { get; }
+        public IInventoryMovementRepository InventoryMovements { get; }
         public IPurchaseRepository Purchases { get; }
 
         // Generic Repositories
@@ -28,6 +29,7 @@ namespace SalesManagement.DAL.Repositories
             ISaleRepository sales,
             ISaleDetailsRepository saleDetails,
             IInventoryRepository inventory,
+            IInventoryMovementRepository inventoryMovements,
             IPurchaseRepository purchases,
             IGenericRepository<Category> categories,
             IGenericRepository<Unit> units,
@@ -40,6 +42,7 @@ namespace SalesManagement.DAL.Repositories
             Sales = sales;
             SaleDetails = saleDetails;
             Inventory = inventory;
+            InventoryMovements = inventoryMovements;
             Purchases = purchases;
 
             Categories = categories;

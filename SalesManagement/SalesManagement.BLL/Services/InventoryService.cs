@@ -48,7 +48,7 @@ namespace SalesManagement.BLL.Services
             return transactions.Select(MapToDto).ToList();
         }
 
-        // Stock In
+        // Stock In - Sellable Stock
         public async Task StockInAsync(
             int productId,
             decimal quantity,
@@ -68,7 +68,7 @@ namespace SalesManagement.BLL.Services
                 remarks);
         }
 
-        // Stock Out
+        // Stock Out - Sellable Stock
         public async Task StockOutAsync(
             int productId,
             decimal quantity,
@@ -88,7 +88,7 @@ namespace SalesManagement.BLL.Services
                 remarks);
         }
 
-        // Stock Adjustment
+        // Stock Adjustment - Sellable Stock
         public async Task AdjustStockAsync(
             int productId,
             decimal newStock,
@@ -100,7 +100,6 @@ namespace SalesManagement.BLL.Services
 
             ValidateRemarks(remarks);
 
-            // Current stock will be read only after acquiring the row lock.
             await UpdateStockAsync(
                 productId,
                 null,
@@ -109,7 +108,7 @@ namespace SalesManagement.BLL.Services
                 remarks);
         }
 
-        // Get Low Stock Products
+        // Get Low Stock Products - Sellable Stock Only
         public async Task<IEnumerable<Product>> GetLowStockProductsAsync(
             decimal threshold)
         {
@@ -151,81 +150,119 @@ namespace SalesManagement.BLL.Services
             var startDate = fromDate.Date;
             var endDateExclusive = toDate.Date.AddDays(1);
 
-            var previousTransactions =
-                await _context.InventoryTransactions
-                    .AsNoTracking()
+            // Calculate Ledger Separately By Stock Type
+            async Task<(
+                decimal Opening,
+                decimal StockIn,
+                decimal StockOut,
+                decimal Adjustment,
+                decimal Closing)> CalculateLedgerAsync(
+                    InventoryStockType stockType)
+            {
+                var previousTransactions =
+                    await _context.InventoryTransactions
+                        .AsNoTracking()
+                        .Where(x =>
+                            x.ProductId == productId &&
+                            x.StockType == stockType &&
+                            x.TransactionDate < startDate)
+                        .OrderByDescending(x => x.TransactionDate)
+                        .ThenByDescending(x => x.Id)
+                        .ToListAsync();
+
+                var transactions =
+                    await _context.InventoryTransactions
+                        .AsNoTracking()
+                        .Where(x =>
+                            x.ProductId == productId &&
+                            x.StockType == stockType &&
+                            x.TransactionDate >= startDate &&
+                            x.TransactionDate < endDateExclusive)
+                        .OrderByDescending(x => x.TransactionDate)
+                        .ThenByDescending(x => x.Id)
+                        .ToListAsync();
+
+                decimal openingStock;
+
+                if (previousTransactions.Any())
+                {
+                    openingStock = previousTransactions.First().NewStock;
+                }
+                else if (transactions.Any())
+                {
+                    openingStock = transactions
+                        .OrderBy(x => x.TransactionDate)
+                        .ThenBy(x => x.Id)
+                        .First()
+                        .PreviousStock;
+                }
+                else
+                {
+                    openingStock = 0m;
+                }
+
+                var totalStockIn = transactions
                     .Where(x =>
-                        x.ProductId == productId &&
-                        x.TransactionDate < startDate)
-                    .OrderByDescending(x => x.TransactionDate)
-                    .ThenByDescending(x => x.Id)
-                    .ToListAsync();
+                        x.TransactionType ==
+                            InventoryTransactionType.StockIn ||
+                        x.TransactionType ==
+                            InventoryTransactionType.SaleCancellation)
+                    .Sum(x => x.QuantityChange);
 
-            var transactions =
-                await _context.InventoryTransactions
-                    .AsNoTracking()
+                var totalStockOut = transactions
                     .Where(x =>
-                        x.ProductId == productId &&
-                        x.TransactionDate >= startDate &&
-                        x.TransactionDate < endDateExclusive)
-                    .OrderByDescending(x => x.TransactionDate)
-                    .ThenByDescending(x => x.Id)
-                    .ToListAsync();
+                        x.TransactionType ==
+                            InventoryTransactionType.StockOut ||
+                        x.TransactionType ==
+                            InventoryTransactionType.Sale)
+                    .Sum(x => Math.Abs(x.QuantityChange));
 
-            decimal openingStock;
+                var totalAdjustment = transactions
+                    .Where(x =>
+                        x.TransactionType ==
+                            InventoryTransactionType.Adjustment)
+                    .Sum(x => x.QuantityChange);
 
-            if (previousTransactions.Any())
-            {
-                openingStock = previousTransactions.First().NewStock;
-            }
-            else if (transactions.Any())
-            {
-                openingStock = transactions
-                    .OrderBy(x => x.TransactionDate)
-                    .ThenBy(x => x.Id)
-                    .First()
-                    .PreviousStock;
-            }
-            else
-            {
-                // New products start with zero stock.
-                // Historical opening stock must not depend on current stock.
-                openingStock = 0m;
+                var closingStock = transactions.Any()
+                    ? transactions.First().NewStock
+                    : openingStock;
+
+                return (
+                    openingStock,
+                    totalStockIn,
+                    totalStockOut,
+                    totalAdjustment,
+                    closingStock);
             }
 
-            var totalStockIn = transactions
-                .Where(x =>
-                    x.TransactionType == InventoryTransactionType.StockIn ||
-                    x.TransactionType == InventoryTransactionType.SaleCancellation)
-                .Sum(x => x.QuantityChange);
+            var sellableLedger = await CalculateLedgerAsync(
+                InventoryStockType.Sellable);
 
-            var totalStockOut = transactions
-                .Where(x =>
-                    x.TransactionType == InventoryTransactionType.StockOut ||
-                    x.TransactionType == InventoryTransactionType.Sale)
-                .Sum(x => Math.Abs(x.QuantityChange));
-
-            var totalAdjustment = transactions
-                .Where(x =>
-                    x.TransactionType == InventoryTransactionType.Adjustment)
-                .Sum(x => x.QuantityChange);
-
-            var closingStock = transactions.Any()
-                ? transactions.First().NewStock
-                : openingStock;
+            var damagedLedger = await CalculateLedgerAsync(
+                InventoryStockType.Damaged);
 
             return new InventoryLedgerResponseDto
             {
                 ProductId = product.Id,
                 ProductName = product.Name,
                 ProductCode = product.ProductCode,
+
                 FromDate = startDate,
                 ToDate = toDate.Date,
-                OpeningStock = openingStock,
-                TotalStockIn = totalStockIn,
-                TotalStockOut = totalStockOut,
-                TotalAdjustment = totalAdjustment,
-                ClosingStock = closingStock
+
+                // Sellable Stock
+                OpeningStock = sellableLedger.Opening,
+                TotalStockIn = sellableLedger.StockIn,
+                TotalStockOut = sellableLedger.StockOut,
+                TotalAdjustment = sellableLedger.Adjustment,
+                ClosingStock = sellableLedger.Closing,
+
+                // Damaged Stock
+                OpeningDamagedStock = damagedLedger.Opening,
+                TotalDamagedStockIn = damagedLedger.StockIn,
+                TotalDamagedStockOut = damagedLedger.StockOut,
+                TotalDamagedStockAdjustment = damagedLedger.Adjustment,
+                ClosingDamagedStock = damagedLedger.Closing
             };
         }
 
@@ -240,6 +277,7 @@ namespace SalesManagement.BLL.Services
                 ProductName = transaction.Product?.Name ?? string.Empty,
                 ProductCode = transaction.Product?.ProductCode ?? string.Empty,
                 TransactionType = (int)transaction.TransactionType,
+                StockType = (int)transaction.StockType,
                 QuantityChange = transaction.QuantityChange,
                 PreviousStock = transaction.PreviousStock,
                 NewStock = transaction.NewStock,
@@ -273,7 +311,7 @@ namespace SalesManagement.BLL.Services
 
             try
             {
-                // Acquire SQL Server Product Row Lock.
+                // Acquire SQL Server Product Row Lock
                 var product = await _context.Products
                     .FromSqlInterpolated($@"
                         SELECT *
@@ -285,13 +323,14 @@ namespace SalesManagement.BLL.Services
                 if (product == null)
                     throw new KeyNotFoundException("Product not found.");
 
-                // Read current stock only after acquiring the lock.
+                // Read current stock after acquiring the lock
                 var previousStock = product.StockQuantity;
 
                 decimal newStock;
                 decimal actualQuantityChange;
 
-                if (transactionType == InventoryTransactionType.Adjustment)
+                if (transactionType ==
+                    InventoryTransactionType.Adjustment)
                 {
                     newStock = targetStock!.Value;
                     actualQuantityChange = newStock - previousStock;
@@ -312,6 +351,10 @@ namespace SalesManagement.BLL.Services
                 {
                     ProductId = productId,
                     TransactionType = transactionType,
+
+                    // Manual inventory operations affect Sellable Stock
+                    StockType = InventoryStockType.Sellable,
+
                     QuantityChange = actualQuantityChange,
                     PreviousStock = previousStock,
                     NewStock = newStock,

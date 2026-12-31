@@ -263,6 +263,7 @@ namespace SalesManagement.BLL.Services
                         ProductId = product.Id,
                         TransactionType =
                             InventoryTransactionType.StockIn,
+                        StockType = InventoryStockType.Sellable,
                         QuantityChange = item.Value,
                         PreviousStock = previousStock,
                         NewStock = product.StockQuantity,
@@ -674,6 +675,7 @@ namespace SalesManagement.BLL.Services
                         ProductId = product.Id,
                         TransactionType =
                             InventoryTransactionType.StockOut,
+                        StockType = InventoryStockType.Sellable,
                         QuantityChange = -item.Value,
                         PreviousStock = previousStock,
                         NewStock = product.StockQuantity,

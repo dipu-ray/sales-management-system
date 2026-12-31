@@ -55,6 +55,12 @@ namespace SalesManagement.BLL.Services
                     .AnyAsync(s => s.CustomerId == customer.Id)
                 ||
                 await _context.CustomerCreditTransactions
+                    .AnyAsync(t => t.CustomerId == customer.Id)
+                ||
+                await _context.CustomerFinancialTransactions
+                    .AnyAsync(t => t.CustomerId == customer.Id)
+                ||
+                await _context.CustomerAdvanceTransactions
                     .AnyAsync(t => t.CustomerId == customer.Id);
 
             if (hasFinancialHistory &&
@@ -121,20 +127,20 @@ namespace SalesManagement.BLL.Services
                 return null;
 
             // =====================================
-            // Load Sales
-            // Exclude Cancelled Sales
+            // Load All Sales
+            // Including Cancelled Sales
             // =====================================
 
             var sales = await _context.Sales
                 .AsNoTracking()
-                .Where(s =>
-                    s.CustomerId == customerId &&
-                    s.Status != 2)
+                .Where(s => s.CustomerId == customerId)
                 .ToListAsync();
 
             var saleIds = sales
                 .Select(s => s.Id)
                 .ToList();
+
+            var salesById = sales.ToDictionary(s => s.Id);
 
             // =====================================
             // Load Sale Payments
@@ -155,6 +161,15 @@ namespace SalesManagement.BLL.Services
                 .ToListAsync();
 
             // =====================================
+            // Load Sale Cancellations
+            // =====================================
+
+            var cancellations = await _context.SaleCancellations
+                .AsNoTracking()
+                .Where(c => c.CustomerId == customerId)
+                .ToListAsync();
+
+            // =====================================
             // Load Customer Financial Transactions
             // =====================================
 
@@ -170,6 +185,10 @@ namespace SalesManagement.BLL.Services
 
             var events = new List<LedgerEvent>();
 
+            // =====================================
+            // Sale Events
+            // =====================================
+
             foreach (var sale in sales)
             {
                 events.Add(new LedgerEvent(
@@ -184,13 +203,17 @@ namespace SalesManagement.BLL.Services
                 ));
             }
 
+            // =====================================
+            // Payment Events
+            // =====================================
+
             foreach (var payment in payments)
             {
-                var sale = sales.FirstOrDefault(
-                    s => s.Id == payment.SaleId);
-
-                if (sale == null)
+                if (!salesById.TryGetValue(
+                    payment.SaleId, out var sale))
+                {
                     continue;
+                }
 
                 events.Add(new LedgerEvent(
                     payment.PaymentDate,
@@ -204,17 +227,21 @@ namespace SalesManagement.BLL.Services
                 ));
             }
 
+            // =====================================
+            // Sale Return Events
+            // =====================================
+
             foreach (var saleReturn in returns)
             {
-                var sale = sales.FirstOrDefault(
-                    s => s.Id == saleReturn.SaleId);
-
-                if (sale == null)
+                if (!salesById.TryGetValue(
+                    saleReturn.SaleId, out var sale))
+                {
                     continue;
+                }
 
-                // Entire return amount reduces customer balance.
-                // Do not separately count CustomerCreditTransaction
-                // due adjustments because they are internal allocations.
+                // Full return amount reduces customer balance.
+                // CustomerCreditTransaction is an internal allocation
+                // and must not be counted again.
 
                 events.Add(new LedgerEvent(
                     saleReturn.ReturnDate,
@@ -228,6 +255,55 @@ namespace SalesManagement.BLL.Services
                 ));
             }
 
+            // =====================================
+            // Cancellation Events
+            // =====================================
+
+            foreach (var cancellation in cancellations)
+            {
+                if (!salesById.TryGetValue(
+                    cancellation.SaleId, out var sale))
+                {
+                    continue;
+                }
+
+                // Reverse the complete original Sale.
+                // This removes the customer's entire invoice liability.
+
+                events.Add(new LedgerEvent(
+                    cancellation.CancelledAt,
+                    "Cancellation Reversal",
+                    sale.InvoiceNumber,
+                    $"Sale cancellation reversal: {sale.InvoiceNumber}",
+                    0,
+                    sale.NetAmount,
+                    4,
+                    cancellation.Id
+                ));
+
+                // Cancellation Fee is retained by the business.
+                // It is NOT a cash receipt.
+                // Debit offsets the retained portion of the reversal.
+
+                if (cancellation.CancellationFee > 0)
+                {
+                    events.Add(new LedgerEvent(
+                        cancellation.CancelledAt,
+                        "Cancellation Fee",
+                        sale.InvoiceNumber,
+                        $"Cancellation fee for Invoice: {sale.InvoiceNumber}",
+                        cancellation.CancellationFee,
+                        0,
+                        6,
+                        cancellation.Id
+                    ));
+                }
+            }
+
+            // =====================================
+            // Financial Transaction Events
+            // =====================================
+
             foreach (var transaction in financialTransactions)
             {
                 decimal debit = 0;
@@ -235,6 +311,7 @@ namespace SalesManagement.BLL.Services
 
                 string transactionType;
                 string description;
+                int priority;
 
                 switch (transaction.TransactionType)
                 {
@@ -243,6 +320,7 @@ namespace SalesManagement.BLL.Services
                         transactionType = "Advance Received";
                         description = transaction.Description;
                         credit = transaction.Amount;
+                        priority = 2;
                         break;
 
                     case 2:
@@ -250,6 +328,7 @@ namespace SalesManagement.BLL.Services
                         transactionType = "Refund Paid";
                         description = transaction.Description;
                         debit = transaction.Amount;
+                        priority = 5;
                         break;
 
                     case 3:
@@ -257,6 +336,7 @@ namespace SalesManagement.BLL.Services
                         transactionType = "Manual Debit";
                         description = transaction.Description;
                         debit = transaction.Amount;
+                        priority = 7;
                         break;
 
                     case 4:
@@ -264,6 +344,7 @@ namespace SalesManagement.BLL.Services
                         transactionType = "Manual Credit";
                         description = transaction.Description;
                         credit = transaction.Amount;
+                        priority = 7;
                         break;
 
                     default:
@@ -277,7 +358,7 @@ namespace SalesManagement.BLL.Services
                     description,
                     debit,
                     credit,
-                    4,
+                    priority,
                     transaction.Id
                 ));
             }
@@ -394,6 +475,14 @@ namespace SalesManagement.BLL.Services
 
                     case "Manual Credit":
                         response.TotalManualCredit += item.Credit;
+                        break;
+
+                    case "Cancellation Reversal":
+                        response.TotalCancelledSales += item.Credit;
+                        break;
+
+                    case "Cancellation Fee":
+                        response.TotalCancellationFees += item.Debit;
                         break;
                 }
             }
