@@ -11,17 +11,11 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black)
 ![Status](https://img.shields.io/badge/Status-In_Progress-f59e0b?style=for-the-badge)
 
-**A full-stack sales platform with a Liquid Glass UI, a secure ASP.NET Core API, and live dashboard analytics.**
-
 </div>
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
-> **Last updated:** 1 January 2027 
-
 ## 🎯 Overview
-
-The goal of this phase was to connect the existing **Liquid Glass frontend** to the **ASP.NET Core Web API**, while **preserving the UI design and all business functionality**.
 
 | Layer | Technology |
 |-------|------------|
