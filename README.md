@@ -41,12 +41,6 @@ flowchart LR
     C --> B --> A
 ```
 
-| Responsibility | Lives in |
-|----------------|----------|
-| Display, forms, search, filters, charts | **Frontend** |
-| Prices, stock checks, stock deduction and restoration, totals | **Backend** |
-| Data storage | **Database** |
-
 ## 🎨 UI and Design
 
 The **Liquid Glass design was fully preserved** during API integration.
