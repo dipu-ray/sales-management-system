@@ -78,19 +78,6 @@ SalesManagement.UI/
     └── sales.js        # Sales + Invoice API integration
 ```
 
-## ✅ Progress Summary
-
-| Module / Feature | Status |
-|------------------|--------|
-| Products API integration and CRUD testing | ✅ Completed |
-| Customers API integration and CRUD testing | ✅ Completed |
-| Sales API integration and sale creation | ✅ Completed |
-| Stock deduction and restoration | ✅ Completed |
-| Invoice details and print invoice | ✅ Completed |
-| Dashboard Sales, Customers, Products APIs | ✅ Integrated |
-| Dynamic KPI cards | ✅ Implemented |
-| Weekly Sales chart | ✅ Implemented |
-
 <img src="docs/divider.svg" width="100%" alt=""/>
 
 <div align="center"><sub>Sales Management System · Built with ASP.NET Core, SQL Server and a Liquid Glass UI</sub></div>
