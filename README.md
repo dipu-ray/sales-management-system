@@ -19,7 +19,7 @@
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
-> **Last updated:** 18 December 2026  
+> **Last updated:** 1 January 2027  
 > **Status:** Core frontend API integration is complete. Dashboard verification and extra inventory features are pending.
 
 ## 🎯 Overview
