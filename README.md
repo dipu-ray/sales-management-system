@@ -59,25 +59,6 @@ The **Liquid Glass design was fully preserved** during API integration.
 | Sidebar and mobile sidebar | Chart styling |
 | Theme switcher and color themes | Responsive layouts |
 
-## 🗂 Project Structure
-
-```text
-SalesManagement.UI/
-├── index.html          # Dashboard
-├── products.html       # Products
-├── customers.html      # Customers
-├── sales.html          # Sales + Invoice Details modal
-├── css/
-│   └── style.css       # Liquid Glass custom styles
-└── js/
-    ├── app.js          # Shared frontend logic
-    ├── theme.js        # Theme switcher
-    ├── dashboard.js    # Dashboard data, KPI cards, chart
-    ├── products.js     # Products API integration
-    ├── customers.js    # Customers API integration
-    └── sales.js        # Sales + Invoice API integration
-```
-
 <img src="docs/divider.svg" width="100%" alt=""/>
 
 <div align="center"><sub>Sales Management System · Built with ASP.NET Core, SQL Server and a Liquid Glass UI</sub></div>
