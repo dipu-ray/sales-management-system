@@ -13,14 +13,11 @@
 
 **A full-stack sales platform with a Liquid Glass UI, a secure ASP.NET Core API, and live dashboard analytics.**
 
-[Overview](#-overview) · [Architecture](#-architecture) · [Modules](#-modules) · [Dashboard](#-dashboard) · [Structure](#-project-structure) · [Roadmap](#-roadmap)
-
 </div>
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
-> **Last updated:** 1 January 2027  
-> **Status:** Core frontend API integration is complete. Dashboard verification and extra inventory features are pending.
+> **Last updated:** 1 January 2027 
 
 ## 🎯 Overview
 
@@ -28,17 +25,9 @@ The goal of this phase was to connect the existing **Liquid Glass frontend** to 
 
 | Layer | Technology |
 |-------|------------|
-| Frontend | HTML, CSS, JavaScript, Tailwind CSS (Liquid Glass design) |
+| Frontend | HTML, CSS, Tailwind CSS & JavaScript |
 | Backend | ASP.NET Core Web API (.NET 10) |
 | Database | SQL Server |
-
-## 🎨 UI and Design
-
-The **Liquid Glass design was fully preserved** during API integration.
-
-| Retained | Retained |
-|----------|----------|
-| Liquid Glass UI | Glass cards |
 
 <img src="docs/divider.svg" width="100%" alt=""/>
 
